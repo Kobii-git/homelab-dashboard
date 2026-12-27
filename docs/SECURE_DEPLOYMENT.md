@@ -1,5 +1,7 @@
 # Secure Deployment
 
+See the [installation guide](INSTALL.md) for source builds, verified prebuilt images, and first-run setup.
+
 ## Required Topology
 
 Run the dashboard only on a trusted LAN, VPN, or private mesh. The default Compose mapping
@@ -75,10 +77,9 @@ through but does not assume an operator-specific certificate location.
 
 ## GitHub, Registry, and Image Trust
 
-GitHub is the canonical repository and GHCR is the image registry. Use authenticated GitHub
-HTTPS/SSH and `docker login ghcr.io` with a token limited to reading packages on deployment hosts.
-A public source repository does not expose a running instance. Package visibility is a separate
-release decision; private packages require package-read credentials. See [GitHub operations](../GITHUB.md).
+GitHub hosts the project and GHCR hosts the container images. If the package is private, use
+`docker login ghcr.io` with a token limited to reading packages. Keep the running instance on a
+private LAN or VPN regardless of the source and image visibility. See [GitHub operations](../GITHUB.md).
 
 The publishing workflow uses its short-lived GitHub token for GHCR and OIDC identity for Cosign.
 It signs the pushed digest and verifies the exact workflow identity and GitHub issuer before
@@ -98,7 +99,7 @@ authenticated ZAP baselines.
 - Service monitoring targets are intentional and special addresses remain blocked.
 - All private CAs are trusted; insecure integration overrides are off.
 - Personal-context and media modules show only expected safe fields; TrueNAS uses a read-only role.
-- GitHub access and private GHCR pulls work over authenticated, trusted transports.
+- The deployment host can pull the intended GHCR image over trusted HTTPS, with authentication if required.
 - The GitHub workflow is green and the Cosign signature verifies by digest and exact workflow identity.
 - npm audit and the final Trivy image scan report zero vulnerabilities at the configured gate.
 - The backup and restore drill in `BACKUP_AND_RESTORE.md` has succeeded.

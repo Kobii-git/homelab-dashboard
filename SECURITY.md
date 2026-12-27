@@ -21,9 +21,10 @@ reports within seven days; this volunteer project does not provide a response-ti
 
 ## Deployment boundary
 
-Public source does not make this an internet-facing service. Homelab Dashboard is a private,
-single-admin LAN/VPN application. Supported production deployments use an HTTPS reverse proxy,
-explicit origin/proxy and outbound allowlists, trusted TLS, and protected external backups.
+Homelab Dashboard is a private, single-admin LAN/VPN application. Use a trusted HTTPS reverse
+proxy with the exact application origin and a restricted proxy source CIDR. The installer also
+supports initial direct HTTP setup on one private IPv4 address. Outbound requests use a shared
+destination policy and bounded transport. Keep backups protected on separate storage.
 Direct internet exposure and multiple-user authorization are unsupported.
 
 See [secure deployment](docs/SECURE_DEPLOYMENT.md), [privacy](PRIVACY.md), and

@@ -66,7 +66,8 @@ The workflow signs the pushed digest using its GitHub OIDC identity and verifies
 reporting success. Sigstore's public transparency log records signing metadata, including repository,
 workflow identity, and image digest. It does not receive application databases or configuration.
 
-Authenticate to GHCR, obtain the digest from a successful run, and verify it with Cosign:
+Obtain the digest from a successful run and verify it with Cosign. Sign in to GHCR if the
+package is private.
 
 ```sh
 IMAGE='ghcr.io/kobii-git/homelab-dashboard@sha256:REPLACE_WITH_VERIFIED_DIGEST'
@@ -98,3 +99,40 @@ recreating webhooks that would publish twice or expose the private application.
 Keep old image digests available for rollback until a new GitHub build has passed all gates and an
 operator has validated the replacement deployment. Historical CI logs are archival evidence, not
 GitHub Actions runs, and should not be replayed as releases.
+
+## Prepare a GitHub release
+
+1. Check the version in `package.json`, the root lockfile, README, changelog, and release notes.
+   Confirm the tagged tree will contain the [install guide](docs/INSTALL.md), the
+   [feature gallery](docs/FEATURES.md), and all of its images. Use a disposable instance and
+   fictional data for each screenshot.
+2. Resolve the owner decisions in the [public readiness review](docs/OPEN_SOURCE_READINESS.md),
+   including historical privacy, asset rights, and package access. Verify support and the private
+   security-reporting path. For a public package, test an anonymous pull with a clean Docker
+   configuration. For a private package, document who can pull it and keep the source-build option
+   available.
+3. Run `HOMEPAGE_FIREFOX=1 npm run validate` with the matching Playwright browsers and verify the
+   GitHub workflow on the reviewed release commit. After the version tag is authorized, point it at
+   that exact commit and wait for the tagged workflow to pass. Verify both registry platforms and
+   the signed digest using the tag's exact workflow identity.
+4. The checked-in notes use relative links so GitHub can render them on the branch before the tag
+   exists. Once the tag exists, run these commands from the repository root to create a release
+   draft with links pinned to that tag.
+
+   ```sh
+   tag=v0.8.7
+   repo_url=https://github.com/Kobii-git/homelab-dashboard
+   raw_url=https://raw.githubusercontent.com/Kobii-git/homelab-dashboard
+   notes=$(sed \
+     -e "s|](\.\./screenshots/|](${raw_url}/${tag}/docs/screenshots/|g" \
+     -e "s|](\.\./\.\./|](${repo_url}/blob/${tag}/|g" \
+     -e "s|](\.\./|](${repo_url}/blob/${tag}/docs/|g" \
+     "docs/releases/${tag}.md") &&
+   printf '%s\n' "$notes" | gh release create "$tag" docs/screenshots/*.png \
+     --verify-tag --draft --title "Homelab Dashboard $tag" --notes-file -
+   ```
+
+5. Open the draft and check the cover image, tagged documentation links, screenshot assets,
+   and release title. Include the verified image digest and the successful tagged workflow run in the
+   release description. Publish after the checks pass and verify the public Releases view and source
+   archive. See [GitHub release management](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository).

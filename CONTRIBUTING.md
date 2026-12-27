@@ -2,18 +2,28 @@
 
 ## Development setup
 
+Use Node.js 22. Install the locked dependencies and start Fastify on port 4173 and the Vite UI on
+port 5173. Open [the local UI](http://localhost:5173) on the development machine. The development
+command applies the Prisma schema before starting the API.
+
 ```sh
 npm ci
-cp .env.example .env
-npm run db:push
-npm run dev:all        # API on :4173, Vite UI on :5173
+npm run dev:all
 ```
 
-Optional demo data, only in a disposable development database (never production):
+To evaluate demo data, stop the development server first and use a fresh temporary SQLite database.
+Run all of these commands from the repository root in the same shell.
 
 ```sh
-DATABASE_URL=file:../data/demo.db npm run seed:demo
+demo_dir=$(mktemp -d)
+export DATABASE_URL="file:$demo_dir/homelab.db"
+npm run db:push
+npm run seed:demo
+npm run dev:all
 ```
+
+After stopping the server, remove that temporary directory and unset `DATABASE_URL`. Use only
+fictional data if you capture screenshots or submit a bug report.
 
 ## Stack and scope
 
