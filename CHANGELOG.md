@@ -8,7 +8,12 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.8.7] - 2026-10-01
 
+### Added
+- Trusted HTTPS browsers can save an encrypted dashboard copy for faster startup and opt in to a separate, passphrase-protected read-only offline copy.
+- The GitHub README links to a feature gallery captured with fictional data and an installation guide for local builds and verified GHCR images.
+
 ### Changed
+- Home search becomes usable while session and dashboard loading continue. The production build serves compressed client assets and caches the public Home shell on supported browsers.
 - Homepage state saves return compact responses to the current client and update the shared snapshot without redundant refresh requests. Existing API clients retain full snapshot responses.
 - Settings saves track the configuration revision after local homepage changes, preserving revision checks while avoiding unnecessary conflicts.
 - Dashboard reads avoid rewriting unchanged OPNsense and TrueNAS source configuration.
