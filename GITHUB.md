@@ -115,14 +115,21 @@ GitHub Actions runs, and should not be replayed as releases.
    GitHub workflow on the reviewed release commit. After the version tag is authorized, point it at
    that exact commit and wait for the tagged workflow to pass. Verify both registry platforms and
    the signed digest using the tag's exact workflow identity.
-4. Create a draft against the existing tag. For v0.8.7, the checked-in body and images can be used
-   directly by a maintainer with release permissions.
+4. The checked-in notes use relative links so GitHub can render them on the branch before the tag
+   exists. Once the tag exists, run these commands from the repository root to create a release
+   draft with links pinned to that tag.
 
    ```sh
-   gh release create v0.8.7 docs/screenshots/*.png \
-     --verify-tag --draft \
-     --title "Homelab Dashboard v0.8.7" \
-     --notes-file docs/releases/v0.8.7.md
+   tag=v0.8.7
+   repo_url=https://github.com/Kobii-git/homelab-dashboard
+   raw_url=https://raw.githubusercontent.com/Kobii-git/homelab-dashboard
+   notes=$(sed \
+     -e "s|](\.\./screenshots/|](${raw_url}/${tag}/docs/screenshots/|g" \
+     -e "s|](\.\./\.\./|](${repo_url}/blob/${tag}/|g" \
+     -e "s|](\.\./|](${repo_url}/blob/${tag}/docs/|g" \
+     "docs/releases/${tag}.md") &&
+   printf '%s\n' "$notes" | gh release create "$tag" docs/screenshots/*.png \
+     --verify-tag --draft --title "Homelab Dashboard $tag" --notes-file -
    ```
 
 5. Open the draft and check the cover image, tagged documentation links, screenshot assets,
