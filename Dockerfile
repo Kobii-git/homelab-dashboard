@@ -1,4 +1,9 @@
-FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS build
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS base
+
+# The pinned Alpine 3.25 image predates the BusyBox fix for CVE-2026-124747.
+RUN apk add --no-cache 'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12'
+
+FROM base AS build
 
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -12,7 +17,7 @@ ENV APP_GIT_SHA=$APP_GIT_SHA
 ENV APP_BUILD_TIME=$APP_BUILD_TIME
 RUN npm run build
 
-FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS runtime
+FROM base AS runtime
 
 ENV NODE_ENV=production
 ENV PORT=4173
