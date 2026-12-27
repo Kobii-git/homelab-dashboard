@@ -178,7 +178,7 @@ function SetupScreen({
       }
     }
     if (needsSetupCode && !setupCode.trim()) {
-      setLocalError("Enter the one-time setup code shown in the server logs.");
+      setLocalError("Enter the one-time setup code.");
       return;
     }
 
@@ -201,7 +201,15 @@ function SetupScreen({
 
         {needsAccount ? (
           <>
-            <p className="setup-description">Create the admin account for this dashboard.</p>
+            <p className="setup-description">
+              Create the admin account for this dashboard.
+              {needsSetupCode ? (
+                <span id="setup-code-help">
+                  {" "}For Docker, use <code>SETUP_CODE</code> from your private <code>.env</code> file.
+                  In local development, check the server logs.
+                </span>
+              ) : null}
+            </p>
             <label>
               Username
               <input
@@ -249,7 +257,7 @@ function SetupScreen({
                   autoComplete="one-time-code"
                   inputMode="text"
                   maxLength={20}
-                  placeholder="Shown in server logs"
+                  aria-describedby="setup-code-help"
                   required
                 />
               </label>

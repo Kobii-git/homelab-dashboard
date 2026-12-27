@@ -66,7 +66,11 @@ test("setup uses labeled, keyboard-focusable account controls", async ({ page })
     json: { firstRun: true, needsAccount: true, needsSetupCode: true }
   }));
   await page.goto("/");
-  await expect(page.getByLabel("One-time setup code")).toBeVisible();
+  const setupCode = page.getByLabel("One-time setup code", { exact: true });
+  await expect(setupCode).toBeVisible();
+  await expect(setupCode).toHaveAccessibleDescription(
+    "For Docker, use SETUP_CODE from your private .env file. In local development, check the server logs."
+  );
   const demo = page.getByRole("checkbox", { name: /Load demo data/ });
   await demo.focus();
   await page.keyboard.press("Space");
