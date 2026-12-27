@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { apiGet, apiSend } from "../../lib/api";
+import { useUnsavedChanges } from "../../lib/unsavedChanges";
 
 type Destination = { enabled: boolean; host: string; port: number; transport: "tcp" | "tls" };
 type Config = { wazuh: Destination & { transport: "tcp" }; sentinel: Destination };
@@ -12,6 +13,7 @@ export function SiemSettings() {
   const [draft, setDraft] = useState<Config | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  useUnsavedChanges("Security event destinations", Boolean(draft && status && JSON.stringify(draft) !== JSON.stringify(status.config)), "settings");
 
   useEffect(() => {
     void apiGet<Status>("/api/siem").then(value => { setStatus(value); setDraft(value.config); })

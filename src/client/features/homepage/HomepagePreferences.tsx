@@ -1,6 +1,8 @@
+import { useUnsavedChanges } from "../../lib/unsavedChanges";
 import { useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { defaultLayout, type HomeLayout, type HomepageData, type HomepageSnapshot, type WorkspaceId } from "../../../shared/homepage";
+import { defaultLayout } from "../../../shared/homepageView";
+import type { HomeLayout, HomepageData, HomepageSnapshot, WorkspaceId } from "../../../shared/homepage";
 import { apiSend } from "../../lib/api";
 import { fileBase64, type HomepageController } from "./useHomepage";
 import { widgetTitles as titles } from "./widgetTitles";
@@ -11,6 +13,7 @@ import { backgroundImage } from "./backgrounds";
 export function HomepagePreferences({ home, workspace }: { home: HomepageController; workspace: WorkspaceId }) {
   const [customize, setCustomize] = useState<{ data: HomepageData; revision: number } | null>(null);
   const [customError, setCustomError] = useState("");
+  useUnsavedChanges("Homepage customization", Boolean(customize), "settings.workspace");
   const snapshot = home.snapshot;
   if (!snapshot) return <p role="status">{home.error || "Loading preferences…"}</p>;
   const layout = customize?.data.workspaces[workspace].layout ?? snapshot.data.workspaces[workspace].layout;

@@ -27,6 +27,7 @@ import { ModalSurface } from "./ModalSurface";
 export function ServiceDrawer({
   resource,
   checking,
+  loading = false, retained, failure, onRetry, actionError,
   onClose,
   onOpen,
   onFavorite,
@@ -35,6 +36,11 @@ export function ServiceDrawer({
 }: {
   resource: DashboardResource;
   checking: boolean;
+  loading?: boolean;
+  retained?: boolean;
+  failure?: string | null;
+  actionError?: string | null;
+  onRetry?: () => void;
   onClose: () => void;
   onOpen: (resource: DashboardResource) => void;
   onFavorite: (resource: DashboardResource) => void;
@@ -99,6 +105,9 @@ export function ServiceDrawer({
           </button>
         </div>
 
+        {actionError && <p role="alert">{actionError}</p>}
+        {loading && <p role="status">{retained ? "Refreshing checks. Showing previous history." : "Loading recent checks…"}</p>}
+        {failure && <p role="alert">{retained ? "Showing previous history. " : ""}{failure} <button type="button" onClick={onRetry}>Retry checks</button></p>}
         <div className="drawer-stats">
           <span><small>Uptime</small><strong>{formatUptime(uptime)}</strong></span>
           <span><small>Latency</small><strong>{latency != null ? `${latency} ms` : "—"}</strong></span>
@@ -106,7 +115,7 @@ export function ServiceDrawer({
           <span><small>Kind</small><strong>{resource.kind}</strong></span>
         </div>
 
-        {automatic ? (
+        {(loading || failure) && !retained ? null : automatic ? (
           <section className="drawer-section">
             <h4>Recent checks</h4>
             <Heartbeat ticks={ticks} slots={48} className="heartbeat-lg" />

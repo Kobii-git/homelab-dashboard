@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { builtInBackgrounds } from "./backgrounds.js";
-import { timesheetWeeksSchema } from "./timesheet.js";
+import { timesheetWeeksSchema } from "./timesheetSchema.js";
+import { defaultLayout, widgetIds } from "./homepageView.js";
+export { collectionLabel, defaultLayout, widgetIds } from "./homepageView.js";
 
 export const workspaceIdSchema = z.enum(["home", "work"]);
 export type WorkspaceId = z.infer<typeof workspaceIdSchema>;
@@ -9,22 +11,6 @@ const shortcutSelectionSchema = z.object({
   bookmarkIds: z.array(homepageId).max(10_000),
   collectionIds: z.array(homepageId).max(1000),
 }).strict().nullable().default(null);
-export const widgetIds = [
-  "favorites",
-  "bookmarks",
-  "weather",
-  "notes",
-  "prompts",
-  "reading",
-  "timer",
-  "agenda",
-  "tasks",
-  "mail",
-  "media",
-  "storage",
-  "services",
-  "releases",
-] as const;
 export const layoutSchema = z
   .object({
     // Accept retired theme choices so existing saves and archives remain readable.
@@ -57,29 +43,6 @@ export const layoutSchema = z
     "Widgets must be unique",
   );
 export type HomeLayout = z.infer<typeof layoutSchema>;
-export function defaultLayout(work: boolean): HomeLayout {
-  return {
-    accent: "blue",
-    background: "none",
-    colorStyle: "minimal",
-    spacing: "comfortable",
-    shortcutStyle: "tiles",
-    centerShortcuts: null,
-    sidebarShortcuts: null,
-    clock: "digital",
-    widgets: widgetIds.map((id) => ({
-      id,
-      enabled:
-        ["favorites", "bookmarks"].includes(id) ||
-        (!work && id === "services") ||
-        (work && ["notes", "prompts", "reading", "timer"].includes(id)),
-      size: ["favorites", "bookmarks", "services"].includes(id)
-        ? "wide"
-        : "normal",
-      presentation: "section",
-    })),
-  };
-}
 const workspaceSchema = z.object({
   notes: z.string().max(50_000),
   savedNotes: z.array(z.object({
@@ -209,20 +172,16 @@ export type HomepageBookmark = BookmarkInput & {
   deletedAt: string | null;
   updatedAt: string;
 };
+export type BookmarkPatch = {
+  previousRevision: number;
+  revision: number;
+  changedBookmarks: HomepageBookmark[];
+  removedBookmarkIds: string[];
+  order?: { positions: [string, number][]; updatedAt: string };
+};
 export type HomepageSnapshot = {
   revision: number;
   data: HomepageData;
   bookmarks: HomepageBookmark[];
   assets: { id: string; mimeType: string }[];
 };
-export function collectionLabel(data: HomepageData, id: string | null): string {
-  const parts: string[] = [];
-  let next = id;
-  for (let i = 0; next && i < 20; i++) {
-    const c = data.collections.find((c) => c.id === next);
-    if (!c) break;
-    parts.unshift(c.name);
-    next = c.parentId;
-  }
-  return parts.join(" / ") || "Unfiled";
-}

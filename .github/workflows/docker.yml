@@ -65,11 +65,13 @@ jobs:
       - name: Build app
         run: npm run build
 
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Playwright Chromium and Firefox
+        run: npx playwright install --with-deps chromium firefox
 
       - name: Browser and accessibility tests
         run: npx playwright test
+        env:
+          HOMEPAGE_FIREFOX: "1"
 
       - name: Audit production dependencies
         run: npm run audit:production

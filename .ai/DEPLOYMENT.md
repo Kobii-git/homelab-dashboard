@@ -53,6 +53,23 @@ data unless a real maintenance operation is separately authorized.
 Liveness proves the HTTP process responds; it does not prove every configured integration or
 scheduler is healthy. Authenticated Runtime Health provides the richer operational view.
 
+The application build retains original JS/CSS and adds smaller Brotli/gzip variants for direct
+Fastify static delivery. The optional Caddy configuration also compresses allowlisted read-only
+JSON GET responses. Authentication endpoints, mutations, and downloads are excluded; private
+responses remain `no-store`. Trusted HTTPS browsers have two independent storage options.
+Favorite links use encrypted local storage. The encrypted IndexedDB dashboard copy can also
+include a separate passphrase-protected read-only offline copy. See
+[browser setup](../docs/BROWSER_HOME.md#save-the-dashboard-on-a-trusted-device) for stored data,
+expiry, removal and rollback. Check offline startup readiness on the target browser before
+relying on it away from the network.
+
+Normal HTML responses retain `no-store`. On supported secure origins the worker serves root
+navigation from a separate hashed copy of the public shell. Serve the worker, entry document and
+hashed assets from the same build. Recovery for an older image without the worker is documented
+in [browser setup](../docs/BROWSER_HOME.md). No schema change is needed.
+The [OPNsense WireGuard guide](../docs/OPNSENSE_WIREGUARD.md) covers the optional host Caddy
+configuration for an existing root Compose project with a private CA.
+
 ## CI, publication, and channels
 
 `.github/workflows/docker.yml` is the canonical publication workflow. The stable and beta branches map to their documented image channels.

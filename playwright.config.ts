@@ -9,10 +9,13 @@ process.once("exit", () => rmSync(e2eDataDirectory, { recursive: true, force: tr
 const browserProjects = [
   { name: "chromium", use: { ...devices["Desktop Chrome"] } },
   ...(process.env.HOMEPAGE_EDGE === "1" ? [{ name: "edge", use: { ...devices["Desktop Edge"], channel: "msedge" } }] : []),
-  ...(process.env.HOMEPAGE_CROSS_BROWSER === "1" ? [
-    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
-    { name: "webkit", use: { ...devices["Desktop Safari"] } }
-  ] : [])
+  ...(process.env.HOMEPAGE_CROSS_BROWSER === "1" || process.env.HOMEPAGE_FIREFOX === "1" ? [{ name: "firefox", use: { ...devices["Desktop Firefox"] } }] : []),
+  ...(process.env.HOMEPAGE_CROSS_BROWSER === "1" ? [{
+    name: "webkit",
+    // WebKit bypasses Playwright's simulated responses once a worker controls the tab.
+    // Real worker scenarios opt in explicitly below the project level.
+    use: { ...devices["Desktop Safari"], serviceWorkers: "block" as const }
+  }] : [])
 ];
 
 export default defineConfig({

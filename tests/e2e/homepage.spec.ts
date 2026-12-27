@@ -18,6 +18,9 @@ test("homepage snapshot is shared and stays visible when returning to Dashboard"
     if (new URL(request.url()).pathname === "/api/homepage") snapshotRequests += 1;
   });
   await login(page);
+  // Search is available before the authenticated snapshot. The folder bar needs that snapshot.
+  const folders = page.getByRole("navigation", { name: "Bookmark folders" });
+  await expect(folders).toBeVisible();
   expect(snapshotRequests).toBe(1);
   const current = await (await page.request.get("/api/homepage")).json();
 
@@ -30,14 +33,15 @@ test("homepage snapshot is shared and stays visible when returning to Dashboard"
   await primary.getByRole("button", { name: "Services", exact: true }).click();
   await primary.getByRole("button", { name: "Dashboard", exact: true }).click();
   await expect(page.getByRole("searchbox", { name: "Search Google" })).toBeVisible({ timeout: 1000 });
-  await expect(page.getByText("Loading your homepage…")).toHaveCount(0);
-  await expect.poll(() => snapshotRequests).toBe(2);
-
-  await expect.poll(() => delayedRequestFinished).toBe(true);
+  await expect(folders).toBeVisible({ timeout: 1000 });
+  await expect(page.getByText("Loading bookmarks and widgets…")).toHaveCount(0);
+  expect(snapshotRequests).toBe(1);
+  expect(delayedRequestFinished).toBe(false);
 });
 
 test("saving a note avoids refresh requests and keeps the next settings revision current", async ({ page }) => {
   await login(page);
+  await expect(page.getByText("Loading settings…", { exact: true })).toHaveCount(0);
   await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Notes", exact: true }).click();
   const note = page.getByLabel("Workspace notes");
   await expect(note).toBeVisible();
@@ -45,7 +49,7 @@ test("saving a note avoids refresh requests and keeps the next settings revision
   const requests: string[] = [];
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
-    if (["/api/homepage", "/api/dashboard", "/api/settings", "/api/config/revision"].includes(path)) requests.push(path);
+    if (["/api/homepage", "/api/dashboard/summary", "/api/dashboard", "/api/settings", "/api/config/revision"].includes(path)) requests.push(path);
   });
   const saved = page.waitForResponse(response => response.url().endsWith("/api/homepage/state") && response.status() === 200);
   await page.getByRole("button", { name: "Save notes", exact: true }).click();
@@ -55,6 +59,14 @@ test("saving a note avoids refresh requests and keeps the next settings revision
   await expect(page.getByRole("status").filter({ hasText: "Saved to your notes" })).toBeVisible();
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   expect(requests).toEqual([]);
+  // Simulate an older revision response arriving after this save.
+  await page.route("**/api/config/revision", route => route.fulfill({ json: { revision: compact.revision - 1 } }));
+  const staleRevision = page.waitForResponse(response => response.url().endsWith("/api/config/revision"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await staleRevision;
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(requests.filter(path => ["/api/homepage", "/api/settings"].includes(path))).toEqual([]);
+  await page.unroute("**/api/config/revision");
   await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Integrations & system" }).click();
   await page.getByRole("button", { name: "Daily tools" }).click();
@@ -289,26 +301,33 @@ test("a 5,000-bookmark library keeps search and paged scrolling responsive", asy
   await expect(page.getByRole("button", { name: "More sidebar links", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "Manage bookmarks", exact: true }).click();
   await expect(library.locator(".hp-link-row")).toHaveCount(60);
-  const start = await page.evaluate(() => performance.now());
-  await library.getByLabel("Filter bookmarks").fill("Reference bookmark 4999");
-  await expect(library.locator(".hp-link-row")).toHaveCount(1);
-  await expect(
-    library.getByRole("link", { name: /Reference bookmark 4999/ }),
-  ).toBeVisible();
-  const searchMs = (await page.evaluate(() => performance.now())) - start;
-  await library.getByLabel("Filter bookmarks").fill("");
-  const scrollStart = await page.evaluate(() => performance.now());
-  await library.getByRole("button", { name: "Next", exact: true }).click();
-  await expect(
-    library.getByRole("link", { name: /Reference bookmark 0060/ }),
-  ).toBeVisible();
-  const pageMs = (await page.evaluate(() => performance.now())) - scrollStart;
+  let requests = 0;
+  page.on("request", () => { requests += 1; });
+  const samples: Array<{ searchMs: number; pageMs: number }> = [];
+  for (let i = 0; i < 3; i += 1) {
+    const start = await page.evaluate(() => performance.now());
+    await library.getByLabel("Filter bookmarks").fill("Reference bookmark 4999");
+    await expect(library.locator(".hp-link-row")).toHaveCount(1);
+    await expect(library.getByRole("link", { name: /Reference bookmark 4999/ })).toBeVisible();
+    const searchMs = (await page.evaluate(() => performance.now())) - start;
+    await library.getByLabel("Filter bookmarks").fill("");
+    const scrollStart = await page.evaluate(() => performance.now());
+    await library.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(library.getByRole("link", { name: /Reference bookmark 0060/ })).toBeVisible();
+    const pageMs = (await page.evaluate(() => performance.now())) - scrollStart;
+    samples.push({ searchMs, pageMs });
+    await library.getByRole("button", { name: "Previous", exact: true }).click();
+  }
+  const searchMs = samples.map(sample => sample.searchMs).sort((a, b) => a - b)[1];
+  const pageMs = samples.map(sample => sample.pageMs).sort((a, b) => a - b)[1];
   const measurements = JSON.stringify({
     count: 5000,
     browser: testInfo.project.name,
     searchMs,
     pageMs,
     renderedRows: 60,
+    requests,
+    samples,
   });
   await writeFile(
     testInfo.outputPath("bookmark-performance.json"),
@@ -320,6 +339,24 @@ test("a 5,000-bookmark library keeps search and paged scrolling responsive", asy
   });
   expect(searchMs).toBeLessThan(2000);
   expect(pageMs).toBeLessThan(2000);
+  await page.getByRole("button", { name: "Appearance & widgets" }).click();
+  await page.getByRole("button", { name: "Customize home", exact: true }).click();
+  const picker = page.getByRole("group", { name: "Sidebar links", exact: true });
+  const choices = picker.getByRole("checkbox");
+  await expect(choices).toHaveCount(60);
+  await choices.first().uncheck();
+  await picker.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(choices.first()).toHaveAccessibleName(/Reference bookmark 0060/);
+  await choices.first().uncheck();
+  const filter = page.getByLabel("Find a bookmark or folder");
+  await filter.fill("Reference bookmark 4999");
+  await expect(choices).toHaveCount(1);
+  await filter.clear();
+  await expect(filter).toBeFocused();
+  await expect(choices).toHaveCount(60);
+  await expect(choices.first()).not.toBeChecked();
+  await picker.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(choices.first()).not.toBeChecked();
 });
 
 test("nested folders are managed in Settings and expand with the keyboard on Home", async ({ page }, testInfo) => {

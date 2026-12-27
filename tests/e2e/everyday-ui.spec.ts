@@ -13,6 +13,10 @@ test("notes are reachable from the rail, searchable, scrollable, and saved acros
     id: `review-note-${index}`, title: `Planning ${index}`, text: `Details for planning item ${index}`,
   }));
   expect((await page.request.post("/api/homepage/state", { data: { revision: current.revision, data: current.data } })).ok()).toBe(true);
+  // Simulate returning from the other device that changed this shared snapshot.
+  const updated = page.waitForResponse(response => response.url().endsWith("/api/homepage"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await updated;
   try {
     const nav = page.getByRole("navigation", { name: "Primary" });
     await nav.getByRole("button", { name: "Notes", exact: true }).click();

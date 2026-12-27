@@ -353,12 +353,12 @@ test("loaded app version stays visible across navigation and distinguishes an up
       await expect(badge).toBeInViewport();
     }
   }
-  await page.route("**/api/version", route => route.fulfill({ json: { version: "99.0.0" } }));
+  await page.route("**/api/build", route => route.fulfill({ json: { version: "99.0.0" } }));
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(badge).toContainText(`v${APP_VERSION}`);
   await expect(badge).not.toContainText("99.0.0");
   await expect(page.getByRole("button", { name: "Reload for v99.0.0" })).toBeVisible();
-  await page.unroute("**/api/version");
+  await page.unroute("**/api/build");
   await page.getByRole("button", { name: "Reload for v99.0.0" }).click();
   await expect(page.getByRole("button", { name: "Reload for v99.0.0" })).toHaveCount(0);
   await expect(badge).toContainText(`v${APP_VERSION}`);
@@ -429,7 +429,7 @@ test("fixed header options cancel, save, reload, and remain isolated between wor
 test("weather and Favorites disclosures stay bounded and keyboard accessible on saved backgrounds", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   await visualFixture(page);
-  await page.route("**/api/dashboard", async route => {
+  await page.route("**/api/dashboard**", async route => {
     const dashboard = await (await route.fetch()).json();
     const resource = dashboard.groups.flatMap((g: { resources: unknown[] }) => g.resources)[0];
     resource.name = "Inspect sample host"; resource.favorite = true; resource.url = null;

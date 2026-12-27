@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultHomepage, homepageDataSchema } from "../src/shared/homepage";
-import { emptyTimesheetDays, localWeekStart, mergeTimesheetDays, shiftDate, timesheetWeeksSchema, type TimesheetDraft } from "../src/shared/timesheet";
+import { emptyTimesheetDays, localWeekStart, mergeTimesheetDays, shiftDate, type TimesheetDraft } from "../src/shared/timesheet";
+import { timesheetWeeksSchema } from "../src/shared/timesheetSchema";
 
 describe("weekly work notes", () => {
   it("defaults old workspaces without changing their saved layout or notes", () => {

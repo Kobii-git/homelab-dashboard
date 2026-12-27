@@ -11,5 +11,10 @@ https://{$DASHBOARD_HOST}:8443 {
 		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
 		resolvers 1.1.1.1 1.0.0.1
 	}
+	@compressible {
+		method GET
+		path /assets/*.js /assets/*.css /api/dashboard /api/dashboard/summary /api/homepage /api/settings /api/config/revision /api/home/summary /api/utilities/summary
+	}
+	encode @compressible zstd gzip
 	reverse_proxy dashboard:4173
 }

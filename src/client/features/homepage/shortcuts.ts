@@ -4,11 +4,13 @@ export function workspaceShortcuts(snapshot: HomepageSnapshot, workspace: Worksp
   // Older homepages selected individual links. Keep that saved selection intact,
   // but show top-level folders in the new folder bar instead of loose link tiles.
   const folderSelection = surface === "center" && selection?.bookmarkIds.length && !selection.collectionIds.length ? null : selection;
-  const folders = snapshot.data.collections.filter(c => surface === "center" && c.workspaceId === workspace &&
-    (folderSelection ? folderSelection.collectionIds.includes(c.id) : c.parentId === null))
+  const folderIds = folderSelection && new Set(folderSelection.collectionIds);
+  const linkIds = selection && new Set(selection.bookmarkIds);
+  const folders = surface !== "center" ? [] : snapshot.data.collections.filter(c => c.workspaceId === workspace &&
+    (folderIds ? folderIds.has(c.id) : c.parentId === null))
     .sort((a, b) => a.sortOrder - b.sortOrder);
-  const links = snapshot.bookmarks.filter(b => surface === "sidebar" && b.workspaceId === workspace && !b.deletedAt &&
-    (selection ? selection.bookmarkIds.includes(b.id) : b.collectionId === null))
+  const links = surface !== "sidebar" ? [] : snapshot.bookmarks.filter(b => b.workspaceId === workspace && !b.deletedAt &&
+    (linkIds ? linkIds.has(b.id) : b.collectionId === null))
     .sort((a, b) => a.sortOrder - b.sortOrder);
   return { folders, links };
 }

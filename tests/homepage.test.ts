@@ -1,3 +1,4 @@
+import { mergeBookmarks } from "../src/client/features/homepage/useHomepage";
 import { builtInBackgrounds } from "../src/shared/backgrounds";
 import { deflateSync } from "node:zlib";
 import { PrismaClient } from "@prisma/client";
@@ -71,6 +72,71 @@ afterAll(async () => {
 });
 
 describe("private homepage", () => {
+  it("returns revision-bound bookmark patches and preserves filtered positions", async () => {
+    const url = "/api/homepage/bookmarks";
+    const headers = { prefer: "return=minimal" };
+    const ids: string[] = [];
+    const write = (path: string, payload: object) => app.inject({ method: "POST", url: path, cookies, headers, payload });
+    const bulk = async (action: string, selected: string[], extra = {}) => write(url + "/bulk", {
+      revision: (await snapshot()).revision, action, ids: selected, ...extra,
+    });
+    const revision = (await snapshot()).revision;
+    const bookmark = { name: "Alpha", workspaceId: "home", url: "https://example.test/a" };
+    const payload = { revision, bookmark };
+    expect((await app.inject({ method: "POST", url, payload, headers })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url, payload, headers, cookies: sessionOnly })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url, payload, cookies, headers: { ...headers, origin: "https://other.test" } })).statusCode).toBe(403);
+    expect((await write(url, { revision, bookmark: { ...bookmark, url: "" } })).statusCode).toBe(400);
+    try {
+      for (const name of ["Alpha", "Bravo", "Charlie", "Zulu"]) {
+        const result = await write(url, { revision: (await snapshot()).revision, bookmark: {
+          ...bookmark, name, workspaceId: name === "Zulu" ? "work" : "home", url: "https://example.test/" + name,
+        } });
+        expect(result.statusCode).toBe(200);
+        const patch = result.json();
+        ids.push(patch.changedBookmarks[0].id);
+        expect(result.headers["preference-applied"]).toBe("return=minimal");
+        expect(patch.revision).toBe((await snapshot()).revision);
+        expect(patch.changedBookmarks).toHaveLength(1);
+        expect(patch.bookmarks).toBeUndefined();
+      }
+      expect((await write(url, payload)).statusCode).toBe(409);
+      const [a, b, c, work] = ids;
+      const preserveSlots = true;
+      const old = await snapshot();
+      const input = { revision: old.revision, ids: [a], action: "favorite" };
+      expect((await app.inject({ method: "POST", url: url + "/bulk", payload: input, headers })).statusCode).toBe(401);
+      expect((await app.inject({ method: "POST", url: url + "/bulk", payload: input, cookies, headers: { ...headers, "sec-fetch-site": "cross-site" } })).statusCode).toBe(403);
+      expect((await bulk("reorder", [a, work], { preserveSlots })).statusCode).toBe(400);
+      expect((await bulk("reorder", [a, a], { preserveSlots })).statusCode).toBe(400);
+      expect((await bulk("favorite", [a], { preserveSlots })).statusCode).toBe(400);
+      expect(await snapshot()).toEqual(old);
+      const ordered = await bulk("reorder", [c, a], { preserveSlots });
+      expect(ordered.statusCode).toBe(200);
+      expect(ordered.json().order.positions.length).toBeGreaterThan(0);
+      const current = await snapshot();
+      expect(mergeBookmarks(old, ordered.json())).toEqual(current);
+      expect(() => mergeBookmarks(current, ordered.json())).toThrow(/versions changed/);
+      expect(current.bookmarks.filter(link => link.workspaceId === "home").map(link => link.id)).toEqual([c, b, a]);
+      expect(current.bookmarks.find(link => link.id === work)).toEqual(old.bookmarks.find(link => link.id === work));
+      const swapped = await bulk("reorder", [b, c], { preserveSlots });
+      expect(swapped.json().order.positions).toEqual([[b, 0], [c, 1]]);
+      const pinned = await bulk("favorite", [a]);
+      expect(pinned.json().changedBookmarks).toMatchObject([{ id: a, favorite: true }]);
+      expect(mergeBookmarks(mergeBookmarks(current, swapped.json()), pinned.json())).toEqual(await snapshot());
+      expect((await bulk("delete", [a])).statusCode).toBe(400);
+      const trashed = await bulk("trash", [a]);
+      expect(trashed.json().changedBookmarks[0].deletedAt).toBeTruthy();
+      expect((await bulk("reorder", [a, c], { preserveSlots })).statusCode).toBe(400);
+      const removed = await bulk("delete", [a]);
+      expect(removed.json()).toEqual({ previousRevision: trashed.json().revision, revision: (await snapshot()).revision, removedBookmarkIds: [a], changedBookmarks: [] });
+      const legacy = await send(url + "/bulk", { revision: (await snapshot()).revision, ids: [c, b], action: "reorder" });
+      expect(legacy.json()).toEqual(await snapshot());
+    } finally {
+      await prisma.resource.deleteMany({ where: { id: { in: ids } } });
+    }
+  });
+
   it("upgrades legacy Work data and protects timesheet saves, privacy, and backup restore", async () => {
     const original = await snapshot();
     try {

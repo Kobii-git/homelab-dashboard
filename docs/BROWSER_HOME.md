@@ -1,11 +1,11 @@
 # Your browser homepage
 
 Home and Work share saved content through the private dashboard server. Operations retains the
-monitoring view. The selected workspace is remembered separately in each browser.
+monitoring view. Each tab keeps its own workspace. New tabs and reloads start in the last workspace selected in this browser.
 
 ## Search and ChatGPT
 
-The central search box opens Google results in a new tab when you press Enter. Typing does not send partial queries to a search provider. To search saved links, open **Bookmarks → Manage bookmarks** and use **Find a saved site…**.
+The central search box opens Google results in a new tab when you press Enter. Typing does not send partial queries to a search provider. Choose a second engine in **Settings → Integrations & system → Daily tools → Search engine** to add a separate button beside Google. The second engine receives a query only when you press its button. To search saved links, open **Bookmarks → Manage bookmarks** and use **Find a saved site…**.
 
 The **ChatGPT** shortcut in Favorites opens your normal ChatGPT account in another tab. Pin conversation URLs as bookmarks.
 Work's prompt library stores reusable text with edit, delete, and copy controls. **Copy selected items**
@@ -20,7 +20,7 @@ collection, favorite status, notes, and a reading state. The pencil opens a dedi
 Bookmarks have explicit classification and cannot be monitored. Existing disabled websites are
 classified once during upgrade; existing service IDs, groups, and monitoring history are retained.
 
-The top bar on Home and Work shows compact folder buttons, each opening a dropdown list of bookmarks. Nested folders open submenus. By default it follows the workspace’s top-level folders; select specific folders under **Settings → Appearance & widgets → Customize home/work → Top bookmark folders**. The optional **Favorites** dropdown sits beside these folders and retains bookmark favorites, Home service favorites, service inspection actions, and ChatGPT. Older saved link-only selections display top-level folders without rewriting saved bookmarks. An explicitly empty selection stays empty.
+The row below search on Home and Work shows compact folder buttons. Use **More folders** when they do not all fit. Each folder opens a dropdown list of bookmarks. Nested folders open submenus. By default it follows the workspace’s top-level folders; select specific folders under **Settings → Appearance & widgets → Customize home/work → Top bookmark folders**. The optional **Favorites** dropdown sits beside these folders and retains bookmark favorites, Home service favorites, service inspection actions, and ChatGPT. Older saved link-only selections display top-level folders without rewriting saved bookmarks. An explicitly empty selection stays empty.
 
 The slim vertical bookmarks bar independently shows individual links for the selected workspace.
 Choose **Sidebar links** in customization to pin any bookmark, including links inside nested folders,
@@ -42,7 +42,7 @@ the same selected workspace as the homepage and Settings. Adding and editing sta
 Open **Settings → Bookmarks & folders → Manage collections** to create, rename, or reparent folders. Move links and child
 collections out before deleting a folder. Select links for bulk workspace/folder moves, trash, or copy.
 Trash supports restore; permanent deletion requires confirmation and recent password verification.
-Arrow controls provide keyboard ordering; dragging a bookmark onto another also changes its order.
+Use the arrow controls to reorder bookmarks with the keyboard, or drag a bookmark onto another. Moving a filtered link keeps the other links in their previous positions. The shortcut picker shows up to 60 choices per column and keeps selections when you filter or change pages.
 The Settings manager shows 60 links per page. Everyday folders initially show 60 links, with
 **Show more bookmarks** for the rest. The library supports up to 10,000 bookmarks.
 
@@ -70,7 +70,7 @@ supported; use HTML for browser migration or the configuration archive for a com
 
 **Settings → Appearance & widgets → Customize home/work** controls widget visibility, order, width,
 accent, clock, and backgrounds. Choose **Tidal**, **Aurora**, **Blue hour**, or **Graphite** from the thumbnail picker, or keep Plain, Dawn, Ocean, or an uploaded PNG. The large preview follows the current light/dark theme. Home and Work save their choices separately. These built-ins are bundled static images with no animation or remote image service; artwork provenance is documented in [Background assets](BACKGROUND_ASSETS.md).
-Homepage modules use flat sections with subtle dividers in a responsive one-, two-, or three-column grid. Content and workspace backgrounds extend across the available screen width, including wide monitors. Wide modules span the full row. Home pins enabled **Services** directly below Google search, always open and across the full width. Service entries sit side by side and wrap within each group, becoming a single column when space is limited. Its old order, width, and presentation values remain stored for compatibility; customization keeps its visibility toggle. Work retains its saved Services placement and display controls. Other grid widget order, widths, visibility, and presentation are preserved.
+Homepage modules use flat sections with subtle dividers in a responsive one-, two-, or three-column grid. Content and workspace backgrounds extend across the available screen width, including wide monitors. Wide modules span the full row. Home places enabled **Services** first in the widget grid, always open and across the full width. Service entries sit side by side and wrap within each group, becoming a single column when space is limited. Its old order, width, and presentation values remain stored for compatibility; customization keeps its visibility toggle. Work retains its saved Services placement and display controls. Other grid widget order, widths, visibility, and presentation are preserved.
 Choose **Always open** or **Dropdown** for each section:
 dedicated content stays visible, while a dropdown opens when you click its title (or press Enter/Space).
 You can mix both styles. Collapsing a section preserves its unsaved draft while you stay in that workspace.
@@ -98,11 +98,13 @@ Open **Notes** in the rail from any page for quick capture and a scrolling saved
 or Work to switch note libraries. Search matches titles and full note text. **Save notes** (or
 ⌘/Ctrl + Enter in the scratchpad) adds a note to the top of the list and clears the scratchpad.
 Click a note to read or edit its full text, or use **New note** to give it a title. Deleting a note requires confirmation.
-The same notes can appear as a homepage widget; Work also includes a reading list, prompt templates,
+The same notes can appear as a homepage widget. Work also includes a reading list, prompt templates,
 and a 25-minute timer.
 Original scratchpad text remains available as a note called **Scratchpad**. Saving that original note
-moves it into the saved list. Saved notes sync; unsaved drafts stay in the open editor. The timestamp-based timer survives reload in
-that browser but is not shared. Leaving a workspace closes its editor, so save drafts before switching.
+moves it into the saved list. Saved notes sync across devices. Unsaved notes stay in this tab when
+you change pages or switch between Home and Work. Typing while a save is in progress keeps your
+new edits in the editor. Save again to update the same note. Sign-out, session expiry, closing the
+tab and reloading clear these private drafts. The focus timer survives reloads when browser storage is available.
 
 The **Services** sidebar item opens a service launcher with search by name or description. Click a
 service's icon, name, or description to open it. **Manage services** opens configuration
@@ -110,13 +112,16 @@ under Settings. Operational filters, checks, and service reordering remain in **
 the homepage Services module stays focused on launching and inspecting services.
 
 Integration settings are grouped into **Daily tools**, **Connections**, **Security events**, and **Account & runtime**.
-Changing groups preserves unsaved form edits while the Settings page stays open.
+Changing groups preserves unsaved form edits while the Settings page stays open. If navigation would
+discard a settings draft, cancel the confirmation to stay and save. **Add a host monitor** in the
+command palette opens **Connections** and focuses the host name.
 
 For Todoist, enable its read-only source in **Settings → Integrations & system → Daily tools → Personal context**,
 then enable the **Todoist** widget for Home or Work under Appearance & widgets. The source requires
 the existing server environment token; credentials are never stored in notes or browser settings.
 
-Visible pages refresh saved state every 30 seconds and on focus or reconnection. Hidden pages pause
+Visible pages check configuration revision every 30 seconds and on focus or reconnection. Unchanged saved state stays in the shared memory cache. When the revision changes, one read updates every view. Live service signals refresh independently. Rapid tab switches share refreshes. If a service detail
+refresh fails, the last loaded history stays visible and **Retry checks** reloads it. Hidden pages pause
 polling. Concurrent edits produce a conflict, preserve the draft, and offer reload plus deliberate
 resubmission against the latest version. The app is not an offline editor or native browser sync tool.
 
@@ -143,7 +148,8 @@ your stored widget layout or regular notes.
 on a private HTTP origin, select the preview text and copy manually. Nothing is submitted to an external
 timesheet service, and the feature does not track hours or run a timer.
 
-Failed saves keep the draft in memory across in-app navigation and sign-in recovery. The browser warns
+Failed saves keep the draft in memory across in-app navigation. Sign-out or session expiry clears
+private memory, including pending timesheet drafts. The browser warns
 before closing or reloading while a draft is pending; drafts are not an offline backup. Week navigation
 waits until edits are saved or deliberately discarded. When devices edit different days, the latest
 untouched days are retained. Conflicting edits to the same day show the saved text for review before
@@ -174,9 +180,9 @@ listed version 3.1.6, last updated October 24, 2023; its age means it is a candi
 compatibility/permission review, not a blanket recommendation. No extension is installed by this app.
 
 Mobile browsers have different startup/new-tab restrictions and may not support these extensions.
-Use a bookmark or Add to Home Screen shortcut where available. This app does not override the address
-bar, manage native browser tabs, or copy browser passwords/history. When away from home, connect your
-VPN first; if DNS or routing fails, the browser itself may show an unreachable-page error.
+Use a bookmark or Add to Home Screen where available. Installing Home does not change your browser's
+new-tab settings. When away from home, connect your [VPN](OPNSENSE_WIREGUARD.md) to load private
+content. A first visit needs a working route and DNS.
 
 See [configuration backups](BACKUP_AND_RESTORE.md) and the [optional feature backlog](HOMEPAGE_BACKLOG.md).
 
@@ -195,4 +201,81 @@ notices are linked from **Settings → Integrations & system → Account & runti
 
 ## Verify an update
 
-The top app bar keeps the loaded UI version visible on every signed-in page, alongside the commit ID when supplied by the build. The version is read from `package.json`. When the server reports a different version on load or browser focus, **Reload for v…** refreshes the page. Runtime Health retains the full authenticated build diagnostics.
+The top app bar keeps the loaded UI version visible on every signed-in page, alongside the commit ID when supplied by the build. The version is read from `package.json`. On sign-in, focus, and reconnection, an authenticated build check detects a different version or a different valid commit ID. **Reload for v…** or **Reload for updated build** offers a manual reload. Unsaved editors are named in a confirmation that defaults to staying; browser reload/close also prompts while edits are pending. Runtime Health retains the full authenticated build diagnostics.
+
+## Loading and browser caching
+
+On Home and Work, you can type and submit a Google search while the dashboard script loads and
+the app checks your session. The field keeps your text, focus and selection when your workspace
+opens. Opening results requires internet access.
+The full dashboard waits for sign-in. Home and Services request current signals separately from bookmarks.
+While the layout is loading or unavailable, choose **Open services** to use the launcher. Saved
+widget visibility takes effect once the layout loads. Operations loads history and favorite bookmarks
+when opened. Slow service icons show initials and load two at a time.
+
+After a successful sign-in on a supported HTTPS browser, a service worker saves the public startup
+page and its entry JavaScript and CSS. Use the plain root URL for new tabs. You can install the app
+from the browser menu where available. The public search interface can reopen without a connection
+to the dashboard. If you started offline, Home retries when the browser reports a connection and
+keeps the search text you typed. If your LAN or VPN is still connecting, choose **Retry** once it is ready.
+Browsers that block storage or service workers use normal online loading. When the browser blocks
+storage, display preferences apply only to the current tab.
+
+The worker never caches API replies, login details, uploaded images or the status page. Signing out
+leaves the public interface available. Updates replace it without interrupting an open editor.
+If a browser is stuck on an old build, save drafts and open `/?fresh=1` on the same origin to fetch
+the current application directly. After rolling back to a build without a worker, unregister
+`/home-worker.js` in browser developer tools and remove the `homelab-home-` caches for this site.
+
+Versioned built-in wallpapers and hashed JS/CSS use a one-year immutable browser cache. Built-in logos use a one-day cache with ETag revalidation. Private API responses, uploaded backgrounds, and posters retain their existing cache policies.
+
+Over HTTPS, open **Settings → Appearance & widgets** and enable **Keep favorite bookmarks on this device**. The browser saves an encrypted copy of up to 24 favorite bookmarks per workspace and can open them while the full homepage loads. The dashboard verifies your session and checks the saved homepage revision before using the copy. Favorite links require connectivity to their own destinations, and the dashboard still needs access over the LAN or VPN. This setting alone leaves the rest of the dashboard in memory.
+
+The setting applies to this browser profile. Turning it off, signing out, or detecting an expired session removes the copy. Enable it only on a device you trust.
+
+### Save the dashboard on a trusted device
+
+Open the production dashboard over HTTPS and sign in. In **Settings → Appearance & widgets**,
+find **Dashboard on this device**. Both the dashboard copy and offline access are off by default.
+The smaller favorites option above works independently.
+
+1. For faster online startup, select **Save dashboard on this device**. To also use it during an
+   outage, first select **Allow read-only offline access** and enter a separate passphrase of
+   12–256 characters twice. Choose whether to include saved notes and timesheets offline.
+2. Wait for **Dashboard saved on this device**. This confirms Home, settings and services have
+   been saved. If the copy is incomplete, reconnect and choose **Retry saving device copy**.
+   For read-only offline use, also wait for **Offline startup ready**. This checks that the active
+   service worker still has the startup files. If unavailable, allow service workers and site
+   storage, reload while connected and check again. Use the plain root address for new tabs.
+3. To change the passphrase or offline options, select **Remove dashboard from this device**
+   and save a new copy. This leaves the server's data intact. A forgotten passphrase cannot be
+   recovered. You can also remove the copy from the offline unlock screen.
+
+On return, the browser checks the session and setup with the server. A matching revision lets it
+reuse Home, Work and settings without downloading them again. A change to the shared revision
+can require a new homepage and settings snapshot. Service shortcuts have a separate version.
+The server sends fresh readings without repeating unchanged shortcut details. The browser can
+reuse successful weather and release summaries for 15 minutes. Calendar, task, mail and media
+data stay in memory. Operations still loads its detailed data on demand.
+
+The encrypted online copy includes both workspaces, including bookmarks in trash, bookmark details,
+prompts, layouts, saved notes, timesheets, service directory, settings and selected uploaded
+backgrounds. Each encrypted section has a 16 MiB limit measured before encryption. If storage
+is blocked, corrupt or full, use the normal online dashboard. A temporary read failure leaves
+the encrypted copy in place. The browser can fetch missing sections again while online.
+A device copy is never a backup.
+
+### During an outage
+
+If the dashboard cannot reach the server on startup, enter your offline passphrase and select
+**Unlock offline copy**. Search Home or Work bookmarks and service links, and check the time
+of the last saved readings. A destination still has to be reachable. The optional workspace text
+contains saved entries only. Editing, administration, live checks and queued changes are unavailable.
+Select **Lock** before walking away. The dashboard retries on connection or focus and every 20
+seconds while visible with a saved copy and network connectivity. You can also choose **Reconnect**.
+
+Offline access ends at the saved session's expiry according to the device clock. A disconnected
+browser cannot detect a remote sign-out or password change immediately. Once it learns that the
+session is invalid, it removes the copy. Sign out on the device or clear site data before handing
+it to anyone else. If rolling back to a version without device storage, remove the copy first or
+clear site data afterwards.

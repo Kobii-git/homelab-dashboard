@@ -1,6 +1,10 @@
+import { GoogleSearch } from "./GoogleSearch";
+import { onResume } from "../../lib/refresh";
+import { preferences } from "../../lib/preferences";
+import { cachedHomeModule, loadHomeModule } from "../../lib/homeModuleCache";
+import { useUnsavedChanges } from "../../lib/unsavedChanges";
 import {
   useEffect,
-  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
@@ -10,18 +14,19 @@ import {
   Settings2,
   Star,
 } from "lucide-react";
-import {
-  type HomepageData,
-  type WorkspaceId,
+import { defaultLayout } from "../../../shared/homepageView";
+import type {
+  HomepageData,
+  WorkspaceId,
 } from "../../../shared/homepage";
-import { apiGet, type SystemSettingsDto } from "../../lib/api";
+import type { SystemSettingsDto } from "../../lib/api";
 import type {
   DashboardHomeSummaryDto,
   DashboardResource,
   DashboardUtilitiesSummaryDto,
 } from "../../../shared/types";
 import { SiteIcon } from "../../components/SiteIcon";
-import { backgroundImage } from "./backgrounds";
+import { useHomeBackground } from "./useHomeBackground";
 import { ServiceIcon } from "../../components/ServiceIcon";
 import { HealthStrip, StatusIndicator, type HealthItem } from "../../components/HealthStrip";
 import { serviceHealth, utilityHealth, utilityPresentation } from "../../lib/healthPresentation";
@@ -39,9 +44,10 @@ import { Notes } from "./Notes";
 import { HeaderWeather } from "./HeaderWeather";
 import { ShortcutMenu, type ShortcutItem } from "./ShortcutMenu";
 import { WorkTimesheet } from "./WorkTimesheet";
-import { CopyPreview } from "./BookmarkManager";
+import { CopyPreview } from "../../components/CopyPreview";
 import { widgetTitles } from "./widgetTitles";
 import { useHomepageWorkspace } from "./useHomepageWorkspace";
+import type { DeviceFavorites } from "./useDeviceFavorites";
 import {
   useHomepage,
   newHomepageId,
@@ -52,18 +58,28 @@ export function BrowserHomepage({
   username,
   now,
   settings,
+  settingsStatus,
+  onBrowseServices,
   onOperations,
   onSettings,
   services,
+  servicesReady = true,
+  servicesFailed = false,
+  deviceFavorites,
   serviceDirectory,
   onInspectService,
 }: {
   username: string;
   now: Date;
   settings: SystemSettingsDto;
+  settingsStatus: "loading" | "unavailable" | "ready";
+  onBrowseServices: () => void;
   onOperations: () => void;
   onSettings: (section?: "homepage" | "bookmarks" | "integrations" | "services") => void;
   services: DashboardResource[];
+  servicesReady?: boolean;
+  servicesFailed?: boolean;
+  deviceFavorites: DeviceFavorites | null;
   serviceDirectory: ReactNode;
   onInspectService: (resource: DashboardResource) => void;
 }) {
@@ -75,98 +91,81 @@ export function BrowserHomepage({
   const [weatherError, setWeatherError] = useState("");
   const [contextError, setContextError] = useState("");
   const snapshot = home.snapshot;
-  const layout =
-    snapshot?.data.workspaces[workspace].layout;
+  const savedLayout = snapshot?.data.workspaces[workspace].layout;
+  const layout = savedLayout ?? defaultLayout(workspace === "work");
   const weatherEnabled = Boolean(
-    layout?.widgets.some((w) => w.id === "weather" && w.enabled),
+    savedLayout?.widgets.some((w) => w.id === "weather" && w.enabled),
   );
   const releasesEnabled = Boolean(
-    layout?.widgets.some((w) => w.id === "releases" && w.enabled),
+    savedLayout?.widgets.some((w) => w.id === "releases" && w.enabled),
   );
   const contextEnabled = Boolean(
-    layout?.widgets.some(
+    savedLayout?.widgets.some(
       (w) =>
         ["agenda", "tasks", "mail", "media", "storage"].includes(w.id) &&
         w.enabled,
     ),
   );
+  const utilitiesKey = `utilities:${JSON.stringify(settings.dashboardUtilities)}`;
+  const contextKey = `context:${JSON.stringify(settings.dashboardHome)}`;
   useEffect(() => {
     let active = true;
-    let loading = false;
-    const load = async () => {
-      if (document.hidden || loading) return;
-      loading = true;
-      await Promise.allSettled([
-        (weatherEnabled && settings.dashboardUtilities.weather.enabled) ||
-        (releasesEnabled && settings.dashboardUtilities.releases.enabled)
-          ? apiGet<DashboardUtilitiesSummaryDto>("/api/utilities/summary")
-              .then((v) => {
-                if (active) {
-                  setUtilities(v);
-                  setWeatherError("");
-                }
-              })
-              .catch((e) => {
-                if (active) setWeatherError(e.message);
-              })
-          : Promise.resolve(),
-        contextEnabled
-          ? apiGet<DashboardHomeSummaryDto>("/api/home/summary")
-              .then((v) => {
-                if (active) {
-                  setContext(v);
-                  setContextError("");
-                }
-              })
-              .catch((e) => {
-                if (active) setContextError(e.message);
-              })
-          : Promise.resolve(),
-      ]);
-      loading = false;
-    };
-    void load();
-    const timer = setInterval(() => void load(), 60_000);
-    window.addEventListener("focus", load);
-    window.addEventListener("online", load);
-    document.addEventListener("visibilitychange", load);
-    return () => {
-      active = false;
-      clearInterval(timer);
-      window.removeEventListener("focus", load);
-      window.removeEventListener("online", load);
-      document.removeEventListener("visibilitychange", load);
-    };
-  }, [weatherEnabled, releasesEnabled, contextEnabled, settings]);
-  if (!snapshot || !layout)
-    return (
-      <section className="hp-card">
-        <p role="status">{home.error ?? "Loading your homepage…"}</p>
-        <button onClick={() => void home.refresh()}>Retry</button>
-        <button onClick={onOperations}>Operations</button>
-      </section>
-    );
-  const favorites = snapshot.bookmarks.filter(
+    setUtilities(cachedHomeModule<DashboardUtilitiesSummaryDto>(utilitiesKey));
+    setContext(cachedHomeModule<DashboardHomeSummaryDto>(contextKey));
+    setWeatherError(""); setContextError("");
+    if (settingsStatus !== "ready") return;
+    const cleanup: Array<() => void> = [];
+    function watch<T>(key: string, path: string, setValue: (value: T) => void, setError: (message: string) => void) {
+      async function load(force = true) {
+        if (document.hidden) return false;
+        try {
+          const value = await loadHomeModule<T>(key, path, force);
+          if (active) { setValue(value); setError(""); }
+          return true;
+        } catch (error) {
+          if (active) setError(error instanceof Error ? error.message : "Unavailable");
+          return false;
+        }
+      }
+      void load(false);
+      const timer = setInterval(() => void load(!key.startsWith("utilities:")), 60_000);
+      cleanup.push(onResume(load), () => clearInterval(timer));
+    }
+    if ((weatherEnabled && settings.dashboardUtilities.weather.enabled) ||
+        (releasesEnabled && settings.dashboardUtilities.releases.enabled))
+      watch<DashboardUtilitiesSummaryDto>(utilitiesKey, "/api/utilities/summary", setUtilities, setWeatherError);
+    if (contextEnabled) watch<DashboardHomeSummaryDto>(contextKey, "/api/home/summary", setContext, setContextError);
+    return () => { active = false; cleanup.forEach(stop => stop()); };
+  }, [weatherEnabled, releasesEnabled, contextEnabled, utilitiesKey, contextKey, settingsStatus]);
+  const favorites = snapshot?.bookmarks.filter(
     (b) => b.workspaceId === workspace && b.favorite && !b.deletedAt,
-  );
+  ) ?? deviceFavorites?.[workspace] ?? [];
   const favoriteItems: ShortcutItem[] = [
     { id: "chatgpt", label: "ChatGPT", href: "https://chatgpt.com/", icon: <SiteIcon name="ChatGPT" url="https://chatgpt.com/" size={28} /> },
     ...favorites.map(b => ({ id: `bookmark-${b.id}`, label: b.name, href: b.url, icon: <SiteIcon name={b.name} url={b.url} size={28} /> })),
     ...(workspace === "home" ? services.filter(s => s.favorite).map(s => ({ id: `service-${s.id}`, label: s.name, href: s.url || undefined,
       icon: <ServiceIcon resource={s} size={28} />, onSelect: () => onInspectService(s) })) : []),
   ];
-  const background = backgroundImage(layout.background);
+  const background = useHomeBackground(workspace, layout.background, snapshot?.revision);
   const enabledWidgets = layout.widgets.filter(widget => widget.enabled);
+  const showFavorites = snapshot ? enabledWidgets.some(widget => widget.id === "favorites") : favorites.length > 0;
   const workNotes = workspace === "work" ? enabledWidgets.find(widget => widget.id === "notes") : undefined;
   const workTimer = workspace === "work" ? enabledWidgets.find(widget => widget.id === "timer") : undefined;
   const contentWidgets = enabledWidgets.filter(widget => !["bookmarks", "favorites", "weather"].includes(widget.id) && !(workspace === "work" && ["notes", "timer"].includes(widget.id)));
   if (workspace === "home") contentWidgets.sort((a, b) => Number(b.id === "services") - Number(a.id === "services"));
-  const statusItems: HealthItem[] = [serviceHealth(services, onInspectService)];
+  const statusItems: HealthItem[] = [servicesReady ? serviceHealth(services, onInspectService) : { id: "services", tone: "neutral", label: servicesFailed ? "Service health unavailable" : "Loading service health", details: [] }];
   const disabled = { state: "disabled", data: null, stale: false, error: null, fetchedAt: null } as const;
   const contextConfigured = { agenda: settings.dashboardHome.agendaEnabled, tasks: settings.dashboardHome.tasksEnabled,
     mail: settings.dashboardHome.mailEnabled, media: settings.dashboardHome.mediaEnabled, storage: settings.dashboardHome.storageEnabled };
   const weatherConfigured = settings.dashboardUtilities.weather.enabled && Boolean(settings.dashboardUtilities.weather.location);
+  const waiting = settingsStatus !== "ready";
+  const settingsFailure = settingsStatus === "unavailable" ? "Settings unavailable" : "";
   for (const widget of enabledWidgets) {
+    if (waiting && ["weather", "releases", "agenda", "tasks", "mail", "media", "storage"].includes(widget.id)) {
+      statusItems.push({ id: widget.id, tone: settingsFailure ? "error" : "loading",
+        label: `${widgetTitles[widget.id]}: ${settingsFailure || "loading settings"}` });
+      continue;
+    }
     if (widget.id === "weather" || widget.id === "releases") {
       const configured = settings.dashboardUtilities[widget.id].enabled && (widget.id !== "weather" || settings.dashboardUtilities.weather.location);
       statusItems.push(utilityHealth(widget.id, widgetTitles[widget.id], configured ? utilities?.[widget.id] : disabled, configured ? weatherError : "", () => onSettings("integrations")));
@@ -176,7 +175,7 @@ export function BrowserHomepage({
     }
   }
   function moduleState(title: string, result: Parameters<typeof utilityPresentation>[0], fetchError = "") {
-    const state = utilityPresentation(result, fetchError);
+    const state = waiting ? utilityPresentation(undefined, settingsFailure) : utilityPresentation(result, fetchError);
     return <section className="hp-card module-state"><h3>{title}</h3><StatusIndicator tone={state.tone}>{state.label}</StatusIndicator>
       {state.tone !== "loading" && <button type="button" onClick={() => onSettings("integrations")}>Integration settings</button>}
     </section>;
@@ -206,7 +205,7 @@ export function BrowserHomepage({
       <section className="hp-card">
         <h3>Reading list</h3>
         <div className="hp-reading">
-          {snapshot.bookmarks
+          {snapshot?.bookmarks
             .filter(
               (b) =>
                 b.workspaceId === workspace &&
@@ -250,6 +249,7 @@ export function BrowserHomepage({
       className={`browser-home hp-accent-${layout.accent} hp-bg-${layout.background.split(":")[0]} hp-spacing-${layout.spacing}`}
       style={{ backgroundImage: background } as CSSProperties}
     >
+      <GoogleSearch alternative={settings.dashboardUtilities.searchEngine} />
       <header className="hp-header">
         <div>
           <span className="hp-eyebrow">
@@ -271,7 +271,8 @@ export function BrowserHomepage({
         <div className="hp-header-tools">
           <button className="hp-customize-button" onClick={() => onSettings("homepage")}><Settings2 size={15} /> Customize {workspace}</button>
           <div className="hp-header-glance">
-          {weatherEnabled && <HeaderWeather key={workspace} weather={utilities?.weather} configured={weatherConfigured} error={weatherError} onSettings={() => onSettings("integrations")} />}
+          {weatherEnabled && waiting && <span role="status">{settingsFailure || "Loading weather settings…"}</span>}
+          {weatherEnabled && !waiting && <HeaderWeather key={workspace} weather={utilities?.weather} configured={weatherConfigured} error={weatherError} onSettings={() => onSettings("integrations")} />}
           {layout.clock !== "hidden" && (
             <time>
               {now.toLocaleTimeString([], {
@@ -305,25 +306,28 @@ export function BrowserHomepage({
         </div>
       </header>
       <HealthStrip items={statusItems} />
-      <HomepageStart home={home} workspace={workspace} onWorkspace={setWorkspace} onCustomize={() => onSettings("homepage")} onManage={() => onSettings("bookmarks")} favorites={enabledWidgets.some(w => w.id === "favorites") ? <ShortcutMenu key={workspace} label="Favorites" icon={<Star size={17} aria-hidden="true" />} items={favoriteItems} /> : null} />
+      {!snapshot && servicesReady && <button type="button" onClick={onBrowseServices}>Open services</button>}
+      <HomepageStart home={home} workspace={workspace} onWorkspace={setWorkspace} onCustomize={() => onSettings("homepage")} onManage={() => onSettings("bookmarks")} favorites={showFavorites ? <ShortcutMenu key={workspace} label="Favorites" icon={<Star size={17} aria-hidden="true" />} items={favoriteItems} /> : null} />
       {home.busy && <p className="hp-sync" role="status">Saving…</p>}
       {home.error && (
         <div className="hp-notice" role="alert">
-          {home.error}{" "}
+          {home.error} {home.lastLoadedAt ? `Showing data loaded at ${new Date(home.lastLoadedAt).toLocaleTimeString()}.` : ""}{" "}
           <button onClick={() => void home.refresh()}>Reload saved data</button>
           <small>
             Open drafts are preserved. Review them before resubmitting.
           </small>
         </div>
       )}
-      {workspace === "work" && <div className={`hp-work-capture ${workNotes ? "has-notes" : ""}`}>
-        {workNotes && renderWidget(workNotes)}
-        <WorkTimesheet home={home} now={now} />
-      </div>}
-      <div className="hp-grid">
-        {contentWidgets.map(renderWidget)}
-      </div>
-      {workTimer && <div className="hp-work-timer">{renderWidget(workTimer)}</div>}
+      {snapshot ? <>
+        {workspace === "work" && <div className={`hp-work-capture ${workNotes ? "has-notes" : ""}`}>
+          {workNotes && renderWidget(workNotes)}
+          <WorkTimesheet home={home} now={now} />
+        </div>}
+        <div className="hp-grid">
+          {contentWidgets.map(renderWidget)}
+        </div>
+        {workTimer && <div className="hp-work-timer">{renderWidget(workTimer)}</div>}
+      </> : !home.error && <p className="muted-copy" role="status">Loading bookmarks and widgets…</p>}
     </div>
   );
 }
@@ -343,6 +347,7 @@ function PromptLibrary({
   } | null>(null);
   const [copy, setCopy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  useUnsavedChanges("Prompt editor", Boolean(draft), "prompt");
   return (
     <section className="hp-card">
       <div className="hp-card-title">
@@ -412,7 +417,7 @@ function PromptLibrary({
             </div>
           </div>
         ))}
-      {error && <p role="alert">{error}</p>}
+      {error && !draft && <p role="alert">{error}</p>}
       {draft && (
         <ModalSurface
           ariaLabel="Edit prompt"
@@ -493,7 +498,7 @@ function PromptLibrary({
 }
 function FocusTimer() {
   const [until, setUntil] = useState<number | null>(() => {
-    const n = Number(localStorage.getItem("homepage-focus-until"));
+    const n = Number(preferences.getItem("homepage-focus-until"));
     return Number.isFinite(n) && n > Date.now() ? n : null;
   });
   const [now, setNow] = useState(Date.now());
@@ -502,8 +507,8 @@ function FocusTimer() {
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    if (until) localStorage.setItem("homepage-focus-until", String(until));
-    else localStorage.removeItem("homepage-focus-until");
+    if (until) preferences.setItem("homepage-focus-until", String(until));
+    else preferences.setItem("homepage-focus-until", null);
   }, [until]);
   const remaining = until
     ? Math.max(0, Math.ceil((until - now) / 1000))

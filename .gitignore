@@ -33,3 +33,4 @@ backups/
 secrets/
 .config/
 homelab-config-*.zip
+deploy/private-https/*.conf

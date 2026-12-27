@@ -23,6 +23,7 @@ import {
   incrementSessionVersion,
   initializeSetupCode,
   isAuthenticated,
+  authenticatedSession,
   isRecentlyReauthenticated,
   REAUTH_COOKIE,
   REAUTH_MAX_AGE_SECONDS,
@@ -871,6 +872,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     reply.code(500).send({ error: "Internal server error" });
   });
 
+  const publicFileCache = new WeakMap<FastifyReply, string>();
   app.addHook("onSend", async (request, reply, payload) => {
     reply.header(
       "Content-Security-Policy",
@@ -884,9 +886,12 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     reply.header("Cross-Origin-Embedder-Policy", "require-corp");
     reply.header("Cross-Origin-Resource-Policy", "same-origin");
     if (env.cookieSecure) reply.header("Strict-Transport-Security", "max-age=31536000");
-    if (request.url.startsWith("/assets/")) {
-      reply.header("Cache-Control", "public, max-age=31536000, immutable");
-    } else if (!request.url.match(/^\/api\/resources\/[^/]+\/icon(?:\?|$)/)) {
+    const pathname = new URL(request.url, "http://localhost").pathname;
+    const successful = (reply.statusCode >= 200 && reply.statusCode < 300) || reply.statusCode === 304;
+    const publicPolicy = publicFileCache.get(reply);
+    if (successful && publicPolicy) {
+      reply.header("Cache-Control", publicPolicy);
+    } else if (!successful || !/^\/api\/resources\/[^/]+\/icon$/.test(pathname)) {
       reply.header("Cache-Control", "no-store");
     }
     return payload;
@@ -994,6 +999,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   });
 
   app.get("/api/version", async () => ({ version: getBuildInfo().version }));
+  app.get("/api/build", async () => getBuildInfo());
 
   app.get("/api/setup/status", async () => {
     const [resourceCount, layout, adminAccount] = await Promise.all([
@@ -1146,16 +1152,36 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     }
   });
 
-  app.get("/api/auth/me", async (request) => {
-    const authenticated = await isAuthenticated(request, env, prisma);
+  app.get<{ Querystring: { deviceFavorites?: string; deviceCache?: string } }>("/api/auth/me", async (request) => {
+    const authenticated = await authenticatedSession(request, env, prisma);
     if (!authenticated) {
       return { authenticated: false };
     }
-    const account = await prisma.adminAccount.findUnique({ where: { id: "admin" } });
+    const session = request.cookies[SESSION_COOKIE];
+    const secure = request.protocol === "https" && env.cookieSecure && Boolean(session);
+    const wantsDeviceFavorites = secure && request.query.deviceFavorites === "1";
+    const wantsCache = secure && request.query.deviceCache === "1";
+    const [account, homepage] = await Promise.all([
+      prisma.adminAccount.findUnique({ where: { id: "admin" }, select: { username: true } }),
+      wantsDeviceFavorites || wantsCache ? prisma.homepageState.findUnique({
+        where: { id: "main" },
+        select: { revision: true }
+      }) : null
+    ]);
+    const deviceFavorites = homepage && wantsDeviceFavorites ? {
+      key: crypto.createHmac("sha256", env.cookieSecret).update(`device-favorites:${session}`).digest("base64"),
+      revision: homepage.revision
+    } : undefined;
     return {
       authenticated: true,
       username: account?.username ?? "admin",
-      authSource: env.adminPassword ? "env" : "database"
+      authSource: env.adminPassword ? "env" : "database",
+      ...(deviceFavorites ? { deviceFavorites } : {}),
+      ...(homepage && wantsCache ? { deviceCache: {
+        key: crypto.createHmac("sha256", env.cookieSecret).update(`dashboard-cache-v1:${session}`).digest("base64"),
+        revision: homepage.revision,
+        expiresAt: authenticated.exp * 1000
+      } } : {})
     };
   });
 
@@ -1242,7 +1268,12 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     }
   } as const;
 
-  app.get("/api/dashboard", async () => {
+  async function readDashboard(history: boolean, omitBookmarks = false, favoriteBookmarks = false) {
+    const resourcesWhere = {
+      deletedAt: null,
+      ...(omitBookmarks ? { purpose: { not: "bookmark" } } :
+        favoriteBookmarks ? { OR: [{ purpose: { not: "bookmark" } }, { favorite: true }] } : {})
+    };
     await Promise.all([
       syncConfiguredIntegrationSources(prisma, env.opnsense),
       syncConfiguredTrueNasSource(prisma, env.truenas)
@@ -1252,30 +1283,30 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
         include: {
           resources: {
-            where: { deletedAt: null },
+            where: resourcesWhere,
             orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-            include: dashboardCheckInclude
+            include: history ? dashboardCheckInclude : { healthChecks: true }
           }
         }
       }),
       prisma.resource.findMany({
-        where: { groupId: null, deletedAt: null },
+        where: { groupId: null, ...resourcesWhere },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-        include: dashboardCheckInclude
+        include: history ? dashboardCheckInclude : { healthChecks: true }
       }),
       prisma.hostMonitor.findMany({
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-        include: hostMonitorInclude
+        include: history ? hostMonitorInclude : undefined
       }),
       prisma.integrationSource.findMany({
         where: { enabled: true },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-        include: integrationInclude
+        include: history ? integrationInclude : undefined
       }),
       prisma.apiWidget.findMany({
         where: { enabled: true },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-        include: apiWidgetInclude
+        include: history ? apiWidgetInclude : undefined
       }),
       getDashboardAiBriefing(prisma, env.ai)
     ]);
@@ -1294,6 +1325,46 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       dailyBriefing: buildDailyBriefing(resources.filter(r => r.purpose !== "bookmark"), hostMonitors, integrations),
       layout: {}
     };
+  }
+
+  app.get("/api/dashboard", (request, reply) => {
+    const prefer = request.headers.prefer;
+    if (prefer === "favorite-bookmarks" || prefer === "omit-bookmarks") reply.header("Preference-Applied", prefer);
+    return readDashboard(true, prefer === "omit-bookmarks", prefer === "favorite-bookmarks");
+  });
+  app.get("/api/dashboard/summary", async (request, reply) => {
+    // A matching directory digest lets the browser reuse only static service fields.
+    // Always read current checks and other live data, including on a cache hit.
+    const version = /^omit-bookmarks, service-directory=(new|[a-f0-9]{64})$/.exec(typeof request.headers.prefer === "string" ? request.headers.prefer : "")?.[1];
+    if (version) {
+      reply.header("Preference-Applied", "omit-bookmarks, service-directory");
+      const revision = () => prisma.homepageState.findUniqueOrThrow({
+        where: { id: "main" }, select: { revision: true }
+      }).then(state => state.revision);
+      const before = await revision();
+      const { groups, ungroupedResources, ...live } = await readDashboard(false, true);
+      const after = await revision();
+      const resources = [...groups.flatMap(group => group.resources), ...ungroupedResources];
+      function entry(resource: typeof resources[number]) {
+        const { id, name, kind, url, description, icon, color, host, favorite, monitoringMode, manualStatus, sortOrder, groupId } = resource;
+        return { id, name, kind, url, description, icon, color, host, favorite, monitoringMode, manualStatus, sortOrder, groupId };
+      }
+      const directory = {
+        groups: groups.map(({ id, name, sortOrder, collapsed, resources }) => ({
+          id, name, sortOrder, collapsed, resources: resources.map(entry)
+        })),
+        ungroupedResources: ungroupedResources.map(entry)
+      };
+      const directoryVersion = crypto.createHash("sha256").update(JSON.stringify(directory)).digest("hex");
+      return {
+        ...live, directoryVersion, directoryRevision: before === after ? after : null,
+        ...(version === directoryVersion ? {} : { directory }),
+        signals: resources.map(({ id, healthChecks, notes }) => ({ id, healthChecks, notes }))
+      };
+    }
+    const omitBookmarks = request.headers.prefer === "omit-bookmarks";
+    if (omitBookmarks) reply.header("Preference-Applied", "omit-bookmarks");
+    return readDashboard(false, omitBookmarks);
   });
 
   async function readSettings(tx: DatabaseClient) {
@@ -1783,6 +1854,16 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     return { id, ...outcome, widget: toApiWidgetDto(refreshed) };
   });
 
+  // Read both ends in the write transaction. A revision from a later request
+  // could include another device's edits to Home or settings.
+  function serviceRevision(db: DatabaseClient) {
+    return db.homepageState.findUniqueOrThrow({ where: { id: "main" }, select: { revision: true } });
+  }
+  function serviceChange(reply: FastifyReply, before: { revision: number }, after: { revision: number }) {
+    reply.header("Preference-Applied", "return=minimal");
+    return { previousRevision: before.revision, revision: after.revision };
+  }
+
   app.get("/api/groups", async () =>
     prisma.dashboardGroup.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }] })
   );
@@ -1794,10 +1875,13 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     return group;
   });
 
-  app.patch("/api/groups/:id", async (request) => {
+  app.patch("/api/groups/:id", async (request, reply) => {
     const id = routeId(request);
     const body = dashboardGroupPatchSchema.parse(request.body);
-    return prisma.dashboardGroup.update({ where: { id }, data: body });
+    const update = prisma.dashboardGroup.update({ where: { id }, data: body });
+    if (request.headers.prefer !== "return=minimal") return update;
+    const [before, , after] = await prisma.$transaction([serviceRevision(prisma), update, serviceRevision(prisma)]);
+    return serviceChange(reply, before, after);
   });
 
   app.delete("/api/groups/:id", async (request) => {
@@ -1815,6 +1899,12 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       }
     })
   );
+
+  app.get("/api/resources/:id", async (request, reply) => {
+    const resource = await prisma.resource.findFirst({ where: { id: routeId(request), deletedAt: null }, include: dashboardCheckInclude });
+    if (!resource) return reply.code(404).send({ error: "Resource not found" });
+    return resource;
+  });
 
   app.get("/api/resources/:id/icon", async (request, reply) => {
     const id = routeId(request);
@@ -1959,7 +2049,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       }
     }
 
-    await prisma.$transaction(async (tx) => {
+    const change = await prisma.$transaction(async (tx) => {
+      const before = request.headers.prefer === "return=minimal" ? await serviceRevision(tx) : null;
       const resource = await tx.resource.update({ where: { id }, data });
       if (primaryCheck) {
         if (managedPrimary) {
@@ -1990,8 +2081,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       } else if (!currentPrimary && implicitTarget) {
         await createManagedHealthCheck(tx, resource, implicitTarget);
       }
+      if (before && resource.purpose === "service") return { before, after: await serviceRevision(tx) };
     });
 
+    if (change) return serviceChange(reply, change.before, change.after);
     return prisma.resource.findUniqueOrThrow({ where: { id }, include: { healthChecks: true, group: true } });
   });
 
@@ -2005,11 +2098,18 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     const body = reorderSchema.parse(request.body);
 
     try {
-      await prisma.$transaction(
-        body.ids.map((id, index) =>
-          prisma.resource.update({ where: { id }, data: { sortOrder: index } })
-        )
+      const updates = body.ids.map((id, index) =>
+        prisma.resource.update({ where: { id }, data: { sortOrder: index }, select: { purpose: true } })
       );
+      if (request.headers.prefer === "return=minimal") {
+        const [before, ...rows] = await prisma.$transaction([serviceRevision(prisma), ...updates, serviceRevision(prisma)]);
+        const after = rows.pop();
+        // The legacy endpoint also accepts bookmarks. Those writes require a
+        // fresh homepage, even if the previous revision matches locally.
+        if (after && "revision" in after && rows.every(row => "purpose" in row && row.purpose === "service")) {
+          return serviceChange(reply, before, after);
+        }
+      } else await prisma.$transaction(updates);
     } catch {
       reply.code(400);
       return { error: "One or more resource ids are unknown" };
@@ -2248,7 +2348,20 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   if (clientDist) {
     await app.register(staticFiles, {
       root: clientDist,
-      prefix: "/"
+      prefix: "/",
+      preCompressed: true,
+      setHeaders(reply, filename) {
+        // Classify the actual served file, including conditional 304 responses.
+        // A missing asset that falls back to index.html must remain no-store.
+        const served = path.relative(clientDist, filename).split(path.sep).join("/").replace(/\.(br|gz)$/, "");
+        if (/^assets\/[^/]+-[A-Za-z0-9_-]+\.(js|css)$/.test(served)
+          || /^assets\/start-[a-f0-9]{64}\.html$/.test(served)
+          || /^backgrounds\/(tidal|aurora|blue-hour|graphite)-v1(-thumb)?\.jpg$/.test(served)) {
+          publicFileCache.set(reply, "public, max-age=31536000, immutable");
+        } else if (["logos/chatgpt.png", "logos/youtube.png", "tmdb-logo.svg"].includes(served)) {
+          publicFileCache.set(reply, "public, max-age=86400, must-revalidate");
+        }
+      }
     });
 
     app.setNotFoundHandler((request, reply) => {

@@ -28,6 +28,11 @@ test("bookmarks save without checks, survive reload, filter, and open in a keybo
   await reauth.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(library.getByRole("link", { name: new RegExp(bookmarkName) })).toHaveAttribute("href", "https://example.com/reading");
   await expect(library.getByRole("button", { name: "Add bookmark" })).toBeFocused();
+  await page.getByTitle("Search (⌘K)").click();
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await palette.getByRole("combobox").fill(bookmarkName);
+  await expect(palette.getByRole("option", { name: new RegExp(bookmarkName) })).toHaveCount(1);
+  await page.keyboard.press("Escape");
   const response = await page.request.get("/api/resources");
   const saved = (await response.json()).find((item: { name: string }) => item.name === bookmarkName);
   expect(saved.monitoringMode).toBe("disabled");
@@ -77,6 +82,30 @@ test("bookmarks save without checks, survive reload, filter, and open in a keybo
 
 });
 
+test("opening a bookmark form respects focus moved immediately to the address", async ({ page }) => {
+  expect((await page.request.post("/api/auth/login", { data: { password: "e2e-admin-password" } })).ok()).toBe(true);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Bookmarks", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Manage bookmarks", exact: true }).click();
+  // Select the second field as soon as it exists, before deferred initial focus runs.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const address = document.querySelector<HTMLInputElement>('form[aria-label="New bookmark"] input[type=url]');
+      if (!address) return;
+      observer.disconnect();
+      address.focus();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  await page.getByRole("button", { name: "Add bookmark" }).click();
+  const form = page.getByRole("form", { name: "New bookmark" });
+  await expect(form).toBeVisible();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await page.keyboard.type("https://example.test");
+  await expect(form.getByLabel("Website address")).toHaveValue("https://example.test");
+  await expect(form.getByLabel("Name", { exact: true })).toHaveValue("");
+});
+
 test("bookmark save errors preserve the draft and announce the failure", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Username").fill("admin");
@@ -103,7 +132,7 @@ for (const unavailable of [false, true]) {
       dashboardUtilities: { searchEngine: "duckduckgo", weather: { enabled: true, units: "metric", location: { name: "Example City" } }, releases: { enabled: false, repositories: [] } },
       dashboardHome: { agendaEnabled: false, tasksEnabled: false, mailEnabled: false, mediaEnabled: false, storageEnabled: false }
     } }));
-    await page.route("**/api/dashboard", async (route) => {
+    await page.route("**/api/dashboard**", async (route) => {
       const data = await (await route.fetch()).json();
       await route.fulfill({ json: { ...data, groups: [], ungroupedResources: [] } });
     });

@@ -29,12 +29,78 @@ export async function claimRevision(tx: HomeDatabase, revision: number) {
   });
   if (!result.count) throw new HomeConflict();
 }
+const bookmarkOrder: Prisma.ResourceOrderByWithRelationInput[] = [{ sortOrder: "asc" }, { name: "asc" }, { id: "asc" }];
+function bookmarkDto(b: Resource) {
+  return {
+    id: b.id,
+    name: b.name,
+    url: b.url,
+    notes: b.notes ?? "",
+    favorite: b.favorite,
+    workspaceId: b.workspaceId,
+    collectionId: b.collectionId,
+    readingState: b.readingState,
+    deletedAt: b.deletedAt,
+    sortOrder: b.sortOrder,
+    updatedAt: b.updatedAt,
+  };
+}
+
+// Triggers also advance the revision for each affected resource.
+async function bookmarkRevision(tx: HomeDatabase, previousRevision: number) {
+  const { revision } = await tx.homepageState.findUniqueOrThrow({ where: { id: "main" }, select: { revision: true } });
+  return { previousRevision, revision };
+}
+
+async function reorderBookmarks(tx: HomeDatabase, ids: string[],
+  selected: Pick<Resource, "id" | "workspaceId" | "deletedAt" | "sortOrder">[], preserveSlots: boolean) {
+  const positions: [string, number][] = [];
+  const updatedAt = new Date();
+  if (preserveSlots) {
+    const workspaceId = selected[0].workspaceId;
+    if (selected.some(row => row.workspaceId !== workspaceId || row.deletedAt)) bad("Choose live bookmarks in one workspace");
+    // Keep every filtered-out link in its original slot. Older libraries can have
+    // tied positions, so give tied rows distinct ranks only when necessary.
+    const rows = await tx.resource.findMany({
+      where: { purpose: "bookmark", workspaceId, deletedAt: null },
+      orderBy: bookmarkOrder, select: { id: true, sortOrder: true, name: true },
+    });
+    const targets = new Set(ids);
+    const original = new Map(rows.map(row => [row.id, row]));
+    let next = 0;
+    let previous = -1;
+    let prior: (typeof rows)[number] | undefined;
+    for (const row of rows) {
+      const id = targets.has(row.id) ? ids[next++] : row.id;
+      const link = original.get(id)!;
+      const inverted = prior && (Buffer.compare(Buffer.from(prior.name), Buffer.from(link.name)) ||
+        Buffer.compare(Buffer.from(prior.id), Buffer.from(link.id))) > 0;
+      const rank = Math.max(previous + (inverted ? 1 : 0), row.sortOrder);
+      if (rank > 2_147_483_647) bad("Bookmark position is out of range");
+      if (link.sortOrder !== rank) positions.push([id, rank]);
+      prior = link;
+      previous = rank;
+    }
+  } else {
+    // Keep the original absolute ordering contract for older clients.
+    const original = new Map(selected.map(row => [row.id, row.sortOrder]));
+    ids.forEach((id, index) => { if (original.get(id) !== index) positions.push([id, index]); });
+  }
+  if (positions.length) {
+    // Bind one JSON parameter to stay below SQLite's variable limit at 10,000 links.
+    await tx.$executeRaw`UPDATE "Resource" AS r SET "sortOrder" = json_extract(p.value, '$[1]'), "updatedAt" = ${updatedAt}
+      FROM json_each(${JSON.stringify(positions)}) AS p
+      WHERE r.id = json_extract(p.value, '$[0]') AND r.purpose = 'bookmark'`;
+  }
+  return { positions, updatedAt };
+}
+
 function homepageReads(tx: HomeDatabase) {
   return [
     tx.homepageState.findUniqueOrThrow({ where: { id: "main" } }),
     tx.resource.findMany({
       where: { purpose: "bookmark" },
-      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      orderBy: bookmarkOrder,
     }),
     tx.homepageAsset.findMany({ select: { id: true, mimeType: true } }),
   ] as const;
@@ -43,19 +109,7 @@ function homepageSnapshot([state, bookmarks, assets]: readonly [HomepageState, R
   return {
     revision: state.revision,
     data: homepageDataSchema.parse(state.data),
-    bookmarks: bookmarks.map((b) => ({
-      id: b.id,
-      name: b.name,
-      url: b.url,
-      notes: b.notes ?? "",
-      favorite: b.favorite,
-      workspaceId: b.workspaceId,
-      collectionId: b.collectionId,
-      readingState: b.readingState,
-      deletedAt: b.deletedAt,
-      sortOrder: b.sortOrder,
-      updatedAt: b.updatedAt,
-    })),
+    bookmarks: bookmarks.map(bookmarkDto),
     assets,
   };
 }
@@ -347,16 +401,13 @@ export async function registerHomepageRoutes(
         purpose: "bookmark",
         monitoringMode: "disabled",
       };
-      if (id) await tx.resource.update({ where: { id }, data: fields });
-      else {
-        if (
-          (await tx.resource.count({ where: { purpose: "bookmark" } })) >=
-          10_000
-        )
-          bad("Bookmark limit reached");
-        await tx.resource.create({ data: fields });
-      }
-      return readHomepage(tx);
+      if (!id && await tx.resource.count({ where: { purpose: "bookmark" } }) >= 10_000)
+        bad("Bookmark limit reached");
+      const saved = id ? await tx.resource.update({ where: { id }, data: fields })
+        : await tx.resource.create({ data: fields });
+      if (request.headers.prefer !== "return=minimal") return readHomepage(tx);
+      reply.header("Preference-Applied", "return=minimal");
+      return { ...await bookmarkRevision(tx, revision), changedBookmarks: [bookmarkDto(saved)], removedBookmarkIds: [] };
     });
   });
   app.post("/api/homepage/bookmarks/bulk", async (request, reply) => {
@@ -375,14 +426,18 @@ export async function registerHomepageRoutes(
         workspaceId: workspaceIdSchema.optional(),
         collectionId: homepageId.nullable().optional(),
         favorite: z.boolean().optional(),
+        preserveSlots: z.literal(true).optional(),
       })
       .strict()
       .parse(request.body);
     if (body.action === "delete" && !reauth(request, reply)) return reply;
+    if (body.preserveSlots && body.action !== "reorder") bad("Only reorders can preserve positions");
+    const minimal = request.headers.prefer === "return=minimal";
     return prisma.$transaction(async (tx) => {
       await claimRevision(tx, body.revision);
       const found = await tx.resource.findMany({
         where: { id: { in: body.ids }, purpose: "bookmark" },
+        select: { id: true, workspaceId: true, deletedAt: true, sortOrder: true },
       });
       if (found.length !== body.ids.length)
         bad("Unknown or duplicate bookmarks");
@@ -393,8 +448,11 @@ export async function registerHomepageRoutes(
           where: { id: { in: body.ids }, purpose: "bookmark" },
         });
       } else if (body.action === "reorder") {
-        for (const [sortOrder, id] of body.ids.entries())
-          await tx.resource.update({ where: { id }, data: { sortOrder } });
+        const order = await reorderBookmarks(tx, body.ids, found, Boolean(body.preserveSlots));
+        if (minimal) {
+          reply.header("Preference-Applied", "return=minimal");
+          return { ...await bookmarkRevision(tx, body.revision), changedBookmarks: [], removedBookmarkIds: [], order };
+        }
       } else {
         const fields: Prisma.ResourceUpdateManyMutationInput = {};
         if (body.action === "trash") fields.deletedAt = new Date();
@@ -418,7 +476,13 @@ export async function registerHomepageRoutes(
           data: fields,
         });
       }
-      return readHomepage(tx);
+      if (!minimal) return readHomepage(tx);
+      const changed = body.action === "delete" ? [] : await tx.resource.findMany({
+        where: { id: { in: body.ids }, purpose: "bookmark" },
+      });
+      reply.header("Preference-Applied", "return=minimal");
+      return { ...await bookmarkRevision(tx, body.revision), changedBookmarks: changed.map(bookmarkDto),
+        removedBookmarkIds: body.action === "delete" ? body.ids : [] };
     });
   });
   const imports = new Map<
@@ -496,6 +560,14 @@ export async function registerHomepageRoutes(
         });
         const data = homepageDataSchema.parse(state.data);
         const ids: string[] = [];
+        // Preserve the alphabetical order of a fresh library without creating
+        // thousands of equal positions that would need splitting on its first move.
+        const empty = !await tx.resource.findFirst({
+          where: { purpose: "bookmark", workspaceId: preview.workspaceId }, select: { id: true },
+        });
+        const ranks = empty ? new Map([...preview.entries]
+          .sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)))
+          .map((entry, index) => [entry, index])) : null;
         for (const entry of preview.entries) {
           let parentId: string | null = null;
           for (const name of entry.folders) {
@@ -527,6 +599,7 @@ export async function registerHomepageRoutes(
               purpose: "bookmark",
               monitoringMode: "disabled",
               importBatch: token,
+              sortOrder: ranks?.get(entry) ?? 0,
             },
           });
           ids.push(b.id);

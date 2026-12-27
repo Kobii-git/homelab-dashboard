@@ -1,0 +1,11 @@
+# Illustrative values only. Fill these fields on one client, outside this repository.
+# Keep the device-generated private key on that device.
+[Interface]
+PrivateKey = <device-private-key>
+Address = 10.77.0.2/32
+DNS = 10.77.0.1
+
+[Peer]
+PublicKey = <opnsense-instance-public-key>
+Endpoint = vpn.example.com:51820
+AllowedIPs = 10.77.0.1/32, 192.168.50.10/32

@@ -1,75 +1,22 @@
+import { useUnsavedChanges } from "../../lib/unsavedChanges";
 import { SiteIcon } from "../../components/SiteIcon";
 import { BookmarkTree } from "./BookmarkTree";
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, Bookmark, Pencil, Plus, Star, Settings2, X } from "lucide-react";
-import {
-  collectionLabel,
-  type BookmarkInput,
-  type HomepageBookmark,
-  type HomepageSnapshot,
-  type WorkspaceId,
+import { collectionLabel } from "../../../shared/homepageView";
+import type {
+  BookmarkInput,
+  HomepageBookmark,
+  HomepageSnapshot,
+  WorkspaceId,
 } from "../../../shared/homepage";
 import { apiGet, apiSend } from "../../lib/api";
 import { ModalSurface } from "../../components/ModalSurface";
 import { bookmarkHostname } from "../../lib/bookmarks";
 import { download, newHomepageId, type HomepageController } from "./useHomepage";
 
-export function CopyPreview({
-  text,
-  onClose,
-  title = "Copy selected items",
-  description = "Review this text before copying. Nothing is sent to ChatGPT.",
-  copiedMessage = "Copied. Paste into ChatGPT when you are ready.",
-}: {
-  text: string;
-  onClose: () => void;
-  title?: string;
-  description?: string;
-  copiedMessage?: string;
-}) {
-  const [notice, setNotice] = useState("");
-  return (
-    <ModalSurface
-      ariaLabel={title}
-      backdropClassName="modal-backdrop"
-      className="hp-modal"
-      onClose={onClose}
-    >
-      <h2>{title}</h2>
-      <p>{description}</p>
-      <label>
-        Text to copy
-        <textarea
-          readOnly
-          rows={12}
-          value={text}
-          onFocus={(e) => e.target.select()}
-        />
-      </label>
-      <p role="status">{notice}</p>
-      <div className="hp-actions">
-        <button
-          type="button"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(text);
-              setNotice(copiedMessage);
-            } catch {
-              setNotice(
-                "Clipboard unavailable. Select the text above and copy it manually.",
-              );
-            }
-          }}
-        >
-          Copy text
-        </button>
-        <button type="button" onClick={onClose}>
-          Close
-        </button>
-      </div>
-    </ModalSurface>
-  );
-}
+import { CopyPreview } from "../../components/CopyPreview";
+
 export function BookmarkManager({
   home,
   workspace,
@@ -88,7 +35,7 @@ export function BookmarkManager({
   const [collection, setCollection] = useState("all");
   const [trash, setTrash] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
-  const [page, setPage] = useState(0);
+  const [requestedPage, setPage] = useState(0);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<{
     bookmark: BookmarkInput;
@@ -107,6 +54,7 @@ export function BookmarkManager({
   const [undoToken, setUndoToken] = useState<string | null>(null);
   const [moveTarget, setMoveTarget] = useState("home:");
   const addRef = useRef<HTMLButtonElement>(null);
+  useUnsavedChanges("Bookmark editor", Boolean(editing), "settings.workspace");
   const [dragged, setDragged] = useState<string | null>(null);
   const visible = useMemo(
     () =>
@@ -123,6 +71,14 @@ export function BookmarkManager({
       ) ?? [],
     [snapshot, workspace, trash, collection, query],
   );
+  const list = useRef<HTMLDivElement>(null);
+  const page = Math.min(requestedPage, Math.max(0, Math.ceil(visible.length / 60) - 1));
+  useLayoutEffect(() => {
+    if (page === requestedPage) return;
+    setPage(page);
+    list.current?.querySelector<HTMLElement>(".hp-link-row:last-child input")?.focus();
+  }, [page, requestedPage]);
+  const selectedIds = useMemo(() => new Set(selected), [selected]);
   if (!snapshot) return null;
   const data = snapshot.data;
   const collections = data.collections
@@ -154,13 +110,17 @@ export function BookmarkManager({
       addRef.current?.focus();
     });
   }
+  function reorder(ids: string[]) {
+    const changed = ids.filter((id, index) => visible[index].id !== id);
+    if (changed.length) void run(() => bulk("reorder", changed, { preserveSlots: true }));
+  }
   function move(id: string, delta: number) {
     const ids = visible.map((b) => b.id);
     const index = ids.indexOf(id);
     const target = index + delta;
     if (target < 0 || target >= ids.length) return;
     [ids[index], ids[target]] = [ids[target], ids[index]];
-    void run(() => bulk("reorder", ids));
+    reorder(ids);
   }
   async function exportBookmarks(format: "html" | "json") {
     await run(async () => {
@@ -321,7 +281,7 @@ export function BookmarkManager({
         )}
       </div>
       </details>
-      {error && <p role="alert">{error}</p>}
+      {error && !editing && !importPreview && <p role="alert">{error}</p>}
       {selected.length > 0 && (
         <div className="hp-bulk">
           <strong>{selected.length} selected</strong>
@@ -396,7 +356,7 @@ export function BookmarkManager({
                 onClick={() =>
                   setCopy(
                     snapshot.bookmarks
-                      .filter((b) => selected.includes(b.id))
+                      .filter((b) => selectedIds.has(b.id))
                       .map(
                         (b) =>
                           `${b.name}\n${b.url}${b.notes ? `\n${b.notes}` : ""}`,
@@ -418,7 +378,7 @@ export function BookmarkManager({
         <input
           type="checkbox"
           checked={
-            shown.length > 0 && shown.every((b) => selected.includes(b.id))
+            shown.length > 0 && shown.every((b) => selectedIds.has(b.id))
           }
           onChange={(e) =>
             setSelected(
@@ -430,7 +390,7 @@ export function BookmarkManager({
         />{" "}
         Select this page
       </label>}
-      <div className="hp-link-list">
+      <div className="hp-link-list" ref={list}>
         {shown.map((b: HomepageBookmark) => (
           <div
             key={b.id}
@@ -446,13 +406,13 @@ export function BookmarkManager({
                 .filter((id) => id !== dragged);
               ids.splice(ids.indexOf(b.id), 0, dragged);
               setDragged(null);
-              void run(() => bulk("reorder", ids));
+              reorder(ids);
             }}
           >
             <input
               aria-label={`Select ${b.name}`}
               type="checkbox"
-              checked={selected.includes(b.id)}
+              checked={selectedIds.has(b.id)}
               onChange={(e) =>
                 setSelected(
                   e.target.checked
@@ -795,6 +755,7 @@ function CollectionEditor({
   const [parentId, setParentId] = useState("");
   const [id, setId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  useUnsavedChanges("Bookmark folders", Boolean(name || parentId), "settings.workspace");
   async function save(e: FormEvent) {
     e.preventDefault();
     try {

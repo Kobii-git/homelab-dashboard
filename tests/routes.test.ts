@@ -329,6 +329,110 @@ async function withMockJsonApi<T>(
 }
 
 describe("api routes", () => {
+  it("keeps build identity private and preserves the public version contract", async () => {
+    expect((await app.inject({ method: "GET", url: "/api/build" })).statusCode).toBe(401);
+    const response = await app.inject({ method: "GET", url: "/api/build", headers: { cookie: await loginCookie() } });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(Object.keys(response.json()).sort()).toEqual(["buildTime", "gitSha", "version"]);
+    expect((await app.inject({ method: "GET", url: "/api/version" })).json()).toEqual({ version: APP_VERSION });
+  });
+  it("returns identical current dashboard signals without querying or transmitting history", async () => {
+    expect((await app.inject({ method: "GET", url: "/api/dashboard/summary" })).statusCode).toBe(401);
+    const resource = await prisma.resource.create({ data: { name: "Disposable history fixture", kind: "server", host: "example.test" } });
+    try {
+      const check = await prisma.healthCheck.create({ data: { resourceId: resource.id, type: "tcp", target: "example.test:443", primary: true, latestStatus: "online", latestCheckedAt: new Date() } });
+      await prisma.healthResult.createMany({ data: Array.from({ length: 60 }, (_, i) => ({ checkId: check.id, status: "online", latencyMs: i, checkedAt: new Date(Date.now() - i * 1000) })) });
+      const cookie = await loginCookie();
+      const full = await app.inject({ method: "GET", url: "/api/dashboard", headers: { cookie } });
+      const query = vi.spyOn(prisma.resource, "findMany");
+      const summary = await app.inject({ method: "GET", url: "/api/dashboard/summary", headers: { cookie } });
+      expect(summary.statusCode).toBe(200);
+      expect(summary.headers["cache-control"]).toBe("no-store");
+      expect(query.mock.calls[0][0]?.include).toEqual({ healthChecks: true });
+      const stripped = JSON.parse(full.body, (key, value) => key === "samples" || key === "results" ? undefined : value);
+      expect(summary.json()).toEqual(stripped);
+      expect(summary.rawPayload.length).toBeLessThan(full.rawPayload.length / 2);
+      console.info("Synthetic service-history payload bytes", { full: full.rawPayload.length, summary: summary.rawPayload.length });
+      expect((await app.inject({ method: "GET", url: `/api/resources/${resource.id}` })).statusCode).toBe(401);
+      const detail = await app.inject({ method: "GET", url: `/api/resources/${resource.id}`, headers: { cookie } });
+      expect(detail.json().healthChecks[0].results).toHaveLength(60);
+      expect((await app.inject({ method: "GET", url: "/api/resources/c000000000000000000000000", headers: { cookie } })).statusCode).toBe(404);
+      expect((await app.inject({ method: "GET", url: "/api/resources/invalid-id", headers: { cookie } })).statusCode).toBe(400);
+    } finally { await prisma.resource.delete({ where: { id: resource.id } }); }
+  });
+  it("omits grouped and loose bookmarks at query time only for clients requesting a service summary", async () => {
+    const url = "/api/dashboard/summary";
+    const prefer = "omit-bookmarks";
+    expect((await app.inject({ method: "GET", url, headers: { prefer } })).statusCode).toBe(401);
+    const cookie = await loginCookie();
+    const group = await prisma.dashboardGroup.create({ data: { name: "Temporary summary group" } });
+    const ids: string[] = [];
+    try {
+      for (const groupId of [null, group.id]) {
+        for (const purpose of ["service", "bookmark"]) {
+          const { id } = await prisma.resource.create({ data: {
+            name: "Summary fixture", kind: "website", url: "https://example.test/", groupId, purpose, monitoringMode: "disabled"
+          } });
+          ids.push(id);
+        }
+      }
+      const query = vi.spyOn(prisma.resource, "findMany");
+      const groups = vi.spyOn(prisma.dashboardGroup, "findMany");
+      const response = await app.inject({ method: "GET", url, headers: { cookie, prefer } });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["preference-applied"]).toBe(prefer);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      const where = { purpose: { not: "bookmark" }, deletedAt: null };
+      expect(query.mock.calls[0][0]?.where).toMatchObject({ ...where, groupId: null });
+      expect(groups.mock.calls[0][0]?.include?.resources).toMatchObject({ where });
+      for (const [index, id] of ids.entries()) expect(response.body.includes(id)).toBe(index % 2 === 0);
+      const summary = (version: string) => app.inject({
+        url, headers: { cookie, prefer: "omit-bookmarks, service-directory=" + version }
+      });
+      const cold = await summary("new");
+      expect(cold.headers["cache-control"]).toBe("no-store");
+      const { directory, directoryVersion, directoryRevision } = cold.json();
+      expect(directoryVersion).toMatch(/^[a-f0-9]{64}$/);
+      expect(directoryRevision).toBe((await app.inject({ url: "/api/config/revision", headers: { cookie } })).json().revision);
+      expect(directory.ungroupedResources).toContainEqual(expect.objectContaining({ id: ids[0] }));
+      expect(JSON.stringify(directory)).not.toMatch(/"healthChecks"|"notes"|"latestError"/);
+      for (const id of [ids[1], ids[3]]) expect(cold.body).not.toContain(id);
+      const warm = await summary(directoryVersion);
+      expect(warm.json()).not.toHaveProperty("directory");
+      expect(warm.json().signals).toContainEqual(expect.objectContaining({ id: ids[2], healthChecks: [] }));
+      expect(warm.rawPayload.length).toBeLessThan(cold.rawPayload.length);
+      expect((await summary("invalid")).json()).not.toHaveProperty("directoryVersion");
+      expect((await app.inject({ url, headers: { prefer: "omit-bookmarks, service-directory=new" } })).statusCode).toBe(401);
+      await prisma.resource.update({ where: { id: ids[0] }, data: { favorite: true } });
+      const changed = (await summary(directoryVersion)).json();
+      expect(changed.directoryVersion).not.toBe(directoryVersion);
+      expect(changed.directory.ungroupedResources).toContainEqual(expect.objectContaining({ id: ids[0], favorite: true }));
+      const fullUrl = "/api/dashboard";
+      const operations = "favorite-bookmarks";
+      expect((await app.inject({ url: fullUrl, headers: { prefer: operations } })).statusCode).toBe(401);
+      await prisma.resource.update({ where: { id: ids[3] }, data: { favorite: true } });
+      for (const preference of [operations, prefer, "unknown"]) {
+        const result = await app.inject({ url: fullUrl, headers: { cookie, prefer: preference } });
+        expect(result.statusCode).toBe(200);
+        expect(result.headers["preference-applied"]).toBe(preference === "unknown" ? undefined : preference);
+        expect(result.body.includes(ids[1])).toBe(preference === "unknown");
+        expect(result.body.includes(ids[3])).toBe(preference !== prefer);
+        for (const id of [ids[0], ids[2]]) expect(result.body).toContain(id);
+      }
+      for (const headers of [{ cookie }, { cookie, prefer: "unknown" }]) {
+        const compatible = await app.inject({ method: "GET", url, headers });
+        expect(compatible.statusCode).toBe(200);
+        expect(compatible.headers["preference-applied"]).toBeUndefined();
+        for (const id of ids) expect(compatible.body).toContain(id);
+      }
+      const home = await app.inject({ method: "GET", url: "/api/homepage", headers: { cookie } });
+      for (const id of [ids[1], ids[3]]) expect(home.body).toContain(id);
+    } finally {
+      await prisma.resource.deleteMany({ where: { id: { in: ids } } });
+      await prisma.dashboardGroup.delete({ where: { id: group.id } });
+    }
+  });
   it("keeps home context authenticated and disabled by default", async () => {
     const unauthenticated = await app.inject({ method: "GET", url: "/api/home/summary" });
     expect(unauthenticated.statusCode).toBe(401);
@@ -2575,6 +2679,37 @@ describe("api routes", () => {
     expect(currentCheck.results).toHaveLength(0);
   });
 
+  it("reports the exact revision change only for opted-in service and group writes", async () => {
+    const cookie = await loginCookie();
+    const headers = { cookie, prefer: "return=minimal" };
+    const service = await app.inject({ method: "POST", url: "/api/resources", headers: { cookie },
+      payload: { name: "Revision example", kind: "app", monitoringMode: "disabled" } });
+    const id = service.json<{ id: string }>().id;
+    const group = await app.inject({ method: "POST", url: "/api/groups", headers: { cookie },
+      payload: { name: "Revision group" } });
+    const groupId = group.json<{ id: string }>().id;
+    const revision = async () => (await app.inject({ url: "/api/config/revision", headers })).json<{ revision: number }>().revision;
+    for (const change of [
+      { method: "PATCH", url: `/api/resources/${id}`, payload: { favorite: true } },
+      { method: "PATCH", url: `/api/groups/${groupId}`, payload: { collapsed: true } },
+      { method: "POST", url: "/api/resources/reorder", payload: { ids: [id] } }
+    ] as const) {
+      const before = await revision();
+      const denied = await app.inject({ ...change, headers: { prefer: "return=minimal" } });
+      expect(denied.statusCode).toBe(401);
+      const response = await app.inject({ ...change, headers });
+      const after = await revision();
+      expect(after).toBeGreaterThan(before);
+      expect(response.headers["preference-applied"]).toBe("return=minimal");
+      expect(response.json()).toEqual({ previousRevision: before, revision: after });
+    }
+    const legacy = await app.inject({ method: "PATCH", url: `/api/resources/${id}`, headers: { cookie }, payload: { favorite: false } });
+    expect(legacy.json()).toMatchObject({ id, favorite: false });
+    expect(legacy.headers["preference-applied"]).toBeUndefined();
+    await prisma.resource.delete({ where: { id } });
+    await prisma.dashboardGroup.delete({ where: { id: groupId } });
+  });
+
   it("reorders resources and persists sort order", async () => {
     const cookie = await loginCookie();
 
@@ -2614,6 +2749,40 @@ describe("api routes", () => {
       payload: { ids: ["cjld2cjxh0000qzrmn831i7rn"] }
     });
     expect(bogus.statusCode).toBe(400);
+  });
+
+  it("advances the homepage revision when a legacy resource operation changes a bookmark", async () => {
+    const cookie = await loginCookie();
+    const headers = { cookie };
+    async function readRevision() {
+      const response = await app.inject({ url: "/api/config/revision", headers });
+      return response.json<{ revision: number }>().revision;
+    }
+    const created = await app.inject({
+      method: "POST", url: "/api/homepage/bookmarks", headers,
+      payload: {
+        revision: await readRevision(),
+        bookmark: { name: "Favorite fixture", url: "https://example.test/", favorite: true, workspaceId: "home" }
+      }
+    });
+    expect(created.statusCode).toBe(200);
+    const bookmark = created.json<{ bookmarks: { id: string; name: string }[] }>().bookmarks
+      .find(bookmark => bookmark.name === "Favorite fixture")!;
+    const revision = await readRevision();
+    const reordered = await app.inject({
+      method: "POST", url: "/api/resources/reorder", headers, payload: { ids: [bookmark.id] }
+    });
+    expect(reordered.statusCode).toBe(200);
+    expect(await readRevision()).toBe(revision + 1);
+    const minimal = await app.inject({
+      method: "POST", url: "/api/resources/reorder", headers: { ...headers, prefer: "return=minimal" }, payload: { ids: [bookmark.id] }
+    });
+    expect(minimal.json()).toEqual({ ok: true });
+    expect(minimal.headers["preference-applied"]).toBeUndefined();
+    expect(await readRevision()).toBe(revision + 2);
+    const removed = await app.inject({ method: "DELETE", url: `/api/resources/${bookmark.id}`, headers });
+    expect(removed.statusCode).toBe(200);
+    expect(await readRevision()).toBe(revision + 3);
   });
 
   it("returns recent results in the dashboard payload and uptime on the status page", async () => {
@@ -2882,12 +3051,54 @@ describe("api routes", () => {
       headers: { host: "dashboard.test", origin: "https://evil.test", "x-forwarded-proto": "https" },
       payload: { password: "test-pass" }
     })).statusCode).toBe(403);
-    expect((await productionApp.inject({
+    const login = await productionApp.inject({
       method: "POST",
       url: "/api/auth/login",
       headers: { host: "dashboard.test", origin: "https://dashboard.test", "x-forwarded-proto": "https" },
       payload: { password: "test-pass" }
-    })).statusCode).toBe(200);
+    });
+    expect(login.statusCode).toBe(200);
+
+    const cookie = login.cookies.map(({ name, value }) => `${name}=${value}`).join("; ");
+    const url = "/api/auth/me?deviceFavorites=1";
+    const headers = { host: "dashboard.test", ...forwardedHeaders };
+    expect((await productionApp.inject({ url, headers })).json()).toEqual({ authenticated: false });
+    expect((await productionApp.inject({
+      url, headers: { ...headers, cookie: `${cookie}invalid` }
+    })).json()).toEqual({ authenticated: false });
+    expect((await app.inject({ url, headers: { cookie } })).json()).toEqual({
+      authenticated: true, username: "admin", authSource: "env"
+    });
+    expect((await productionApp.inject({ url: "/api/auth/me", headers: { ...headers, cookie } })).json())
+      .not.toHaveProperty("deviceFavorites");
+    const readFavorites = (sessionCookie: string) => productionApp.inject({
+      url, headers: { ...headers, cookie: sessionCookie }
+    });
+    const response = await readFavorites(cookie);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    const access = response.json<{ deviceFavorites: { key: string; revision: number } }>().deviceFavorites;
+    expect(Buffer.from(access.key, "base64")).toHaveLength(32);
+    const homepage = await productionApp.inject({ url: "/api/config/revision", headers: { ...headers, cookie } });
+    expect(access.revision).toBe(homepage.json().revision);
+    expect((await readFavorites(cookie)).json().deviceFavorites).toEqual(access);
+    const otherToken = await createAuthToken(env, prisma);
+    expect((await readFavorites(`${SESSION_COOKIE}=${otherToken}`)).json().deviceFavorites.key).not.toBe(access.key);
+    const cacheUrl = "/api/auth/me?deviceCache=1";
+    const readCache = (cookie: string) => productionApp.inject({ url: cacheUrl, headers: { ...headers, cookie } });
+    expect((await readCache("")).json()).toEqual({ authenticated: false });
+    expect((await readCache(cookie + "invalid")).json()).toEqual({ authenticated: false });
+    expect((await app.inject({ url: cacheUrl, headers: { cookie } })).json()).not.toHaveProperty("deviceCache");
+    expect((await productionApp.inject({ url: cacheUrl + "0", headers: { ...headers, cookie } })).json()).not.toHaveProperty("deviceCache");
+    const cached = await readCache(cookie);
+    expect(cached.headers["cache-control"]).toBe("no-store");
+    const device = cached.json().deviceCache;
+    expect(device.revision).toBe(access.revision);
+    expect(device.expiresAt).toBeGreaterThan(Date.now());
+    expect(device.key).not.toBe(access.key);
+    expect((await readCache(cookie)).json().deviceCache).toEqual(device);
+    expect((await readCache(`${SESSION_COOKIE}=${otherToken}`)).json().deviceCache.key).not.toBe(device.key);
+    const expired = await createAuthToken(env, prisma, new Date(Date.now() - (env.sessionMaxAgeSeconds + 60) * 1000));
+    expect((await readCache(`${SESSION_COOKIE}=${expired}`)).json()).toEqual({ authenticated: false });
 
     await productionApp.close();
     configureOutboundPolicy(env);

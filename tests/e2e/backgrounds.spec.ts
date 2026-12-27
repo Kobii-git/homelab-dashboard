@@ -15,6 +15,9 @@ test("background picker previews, cancels, persists each wallpaper, and isolates
   const nav = page.getByRole("navigation", { name: "Primary" });
   const panel = page.getByRole("region", { name: "Customize homepage" });
   const preview = page.getByLabel("Background preview", { exact: true });
+  const waitForThemeColors = () => expect.poll(() => page.locator(".bookmark-sidebar .nav-label").evaluateAll(labels =>
+    labels.every(label => getComputedStyle(label).color === getComputedStyle(label.parentElement!).color)
+  )).toBe(true);
   const fullImageRequests: string[] = [];
   page.on("request", request => {
     if (request.url().includes("/backgrounds/") && !request.url().includes("-thumb")) fullImageRequests.push(new URL(request.url()).pathname);
@@ -46,6 +49,8 @@ test("background picker previews, cancels, persists each wallpaper, and isolates
         await page.setViewportSize({ width, height: 1080 });
         for (const theme of ["dark", "light"]) {
           if (await page.locator("html").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: `Switch to ${theme} mode` }).click();
+          await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+          await waitForThemeColors();
           await page.locator(".workspace-scroll").evaluate(el => { el.scrollTop = 0; });
           expect(await page.locator(".workspace-scroll").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
           const result = await new AxeBuilder({ page }).analyze();
@@ -70,6 +75,8 @@ test("background picker previews, cancels, persists each wallpaper, and isolates
       await expect(home).toHaveCSS("filter", "none");
       for (const theme of ["dark", "light"]) {
         if (await page.locator("html").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: `Switch to ${theme} mode` }).click();
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        await waitForThemeColors();
         await page.setViewportSize({ width: 2560, height: 1080 });
         const result = await new AxeBuilder({ page }).analyze();
         expect(result.violations.filter(v => ["serious", "critical"].includes(v.impact ?? "")), `${preset.name} homepage ${theme}`).toEqual([]);

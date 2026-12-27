@@ -1,12 +1,12 @@
-import type { SettingsSection } from "../settings/SettingsHub";
-import { BrowserHomepage } from "../homepage/BrowserHomepage";
+import { preferences } from "../../lib/preferences";
+import { ServiceCard } from "./ServiceCard";
+import type { DashboardProps } from "./dashboardProps";
 import {
   Activity,
   AlertTriangle,
   ChevronDown,
   ChevronRight,
   Cpu,
-  ExternalLink,
   HardDrive,
   Info,
   LayoutGrid,
@@ -20,7 +20,6 @@ import {
   Server,
   ShieldCheck,
   Sparkles,
-  Star,
   Thermometer,
   X
 } from "lucide-react";
@@ -28,7 +27,6 @@ import type { DragEvent, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import type { AiBriefingActionDto, AiBriefingDto, ApiWidgetDto, DashboardResource, HostMetricSampleDto, HostMonitorDto, IntegrationSampleDto, IntegrationSourceDto, OpnsenseSnapshotDto } from "../../../shared/types";
 import { EmptyPanel, StatusBadge } from "../../components/Primitives";
-import { Heartbeat } from "../../components/Heartbeat";
 import { ServiceDrawer } from "../../components/ServiceDrawer";
 import { HealthStrip, type HealthItem } from "../../components/HealthStrip";
 import { serviceHealth } from "../../lib/healthPresentation";
@@ -39,29 +37,17 @@ import {
   formatByteRate,
   formatBytes,
   formatPercent,
-  formatUptime,
   greetingFor,
   latestCheckedAt,
   latestErrors,
   latestLatency,
   relativeTime,
-  resourceTicks,
-  serviceAddress,
   statusFor,
-  summarizeResourceStatus,
-  uptimePercent
+  summarizeResourceStatus
 } from "../../lib/format";
 import { apiGet, apiSend } from "../../lib/api";
-import type { SystemSettingsDto } from "../../lib/api";
-import { type AppData } from "../types";
-import { BookmarkLibrary } from "./BookmarkLibrary";
 import { isBookmark } from "../../lib/bookmarks";
-import {
-  DASHBOARD_MODE_KEY,
-  DashboardLaunchpad,
-  DashboardModeSwitch,
-  type DashboardMode
-} from "./DashboardLaunchpad";
+import { DashboardModeSwitch } from "./DashboardLaunchpad";
 
 type StatusFilter = "all" | "favorites" | "online" | "offline" | "unknown";
 type Density = "grid" | "list";
@@ -69,18 +55,7 @@ type Density = "grid" | "list";
 const DENSITY_KEY = "homelab-density";
 
 function readDensity(): Density {
-  return localStorage.getItem(DENSITY_KEY) === "list" ? "list" : "grid";
-}
-
-function readDashboardMode(): DashboardMode {
-  return localStorage.getItem(DASHBOARD_MODE_KEY) === "operations" ? "operations" : "launchpad";
-}
-
-function monitoringLabel(resource: DashboardResource): string {
-  if (resource.monitoringMode === "disabled") return "off";
-  if (resource.monitoringMode === "manual") return "manual";
-  const latency = latestLatency(resource);
-  return latency == null ? "—" : `${latency} ms`;
+  return preferences.getItem(DENSITY_KEY) === "list" ? "list" : "grid";
 }
 
 function useClock(): Date {
@@ -694,143 +669,10 @@ function CommandBriefingPanel({
   );
 }
 
-function ServiceCard({
-  resource,
-  density,
-  checking,
-  draggable,
-  dragging,
-  onOpen,
-  onInspect,
-  onFavorite,
-  onRunCheck,
-  onDragStart,
-  onDragOver,
-  onDrop,
-  onDragEnd
-}: {
-  resource: DashboardResource;
-  density: Density;
-  checking: boolean;
-  draggable: boolean;
-  dragging: boolean;
-  onOpen: (resource: DashboardResource) => void;
-  onInspect: (resource: DashboardResource) => void;
-  onFavorite: (resource: DashboardResource) => void;
-  onRunCheck: (resource: DashboardResource) => void;
-  onDragStart: (event: DragEvent) => void;
-  onDragOver: (event: DragEvent) => void;
-  onDrop: (event: DragEvent) => void;
-  onDragEnd: () => void;
-}) {
-  const status = statusFor(resource);
-  const ticks = resourceTicks(resource, density === "grid" ? 22 : 16);
-  const uptime = uptimePercent(resource);
-  const checked = latestCheckedAt(resource);
-  const automatic = resource.monitoringMode === "auto";
-
-  function activate() {
-    if (resource.url) {
-      onOpen(resource);
-    } else {
-      onInspect(resource);
-    }
-  }
-
-  return (
-    <article
-      className={`svc-card svc-${status} ${dragging ? "is-dragging" : ""}`}
-      draggable={draggable}
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
-      onDragEnd={onDragEnd}
-    >
-      <button
-        className="svc-primary"
-        type="button"
-        title={resource.url ? `Open ${resource.name}` : `Inspect ${resource.name}`}
-        onClick={activate}
-      >
-        <header className="svc-top">
-          <ServiceIcon resource={resource} size={40} />
-          <span className="svc-name">
-            <strong>{resource.name}</strong>
-            <small>{serviceAddress(resource)}</small>
-          </span>
-          <span className={`svc-dot dot-${status}`} title={status} />
-        </header>
-        <Heartbeat ticks={ticks} slots={density === "grid" ? 22 : 16} className="svc-heartbeat" />
-      </button>
-
-      <footer className="svc-meta">
-        <span className="svc-stat" title="Uptime across recent checks">{formatUptime(uptime)}</span>
-        <span className="svc-stat" title="Latest latency">{monitoringLabel(resource)}</span>
-        <span className="svc-stat svc-when" title="Last checked">{relativeTime(checked)}</span>
-
-        <span className="svc-actions">
-          <button
-            className={`svc-action ${resource.favorite ? "is-active" : ""}`}
-            type="button"
-            aria-label={resource.favorite ? `Remove ${resource.name} from favorites` : `Add ${resource.name} to favorites`}
-            onClick={() => onFavorite(resource)}
-          >
-            <Star size={14} fill={resource.favorite ? "currentColor" : "none"} />
-          </button>
-          {automatic ? (
-            <button
-              className="svc-action"
-              type="button"
-              aria-label={`Run all enabled health checks for ${resource.name}`}
-              disabled={checking || (!resource.url && !resource.host)}
-              onClick={() => onRunCheck(resource)}
-            >
-              <RefreshCw size={14} className={checking ? "spin" : ""} />
-            </button>
-          ) : null}
-          <button className="svc-action" type="button" aria-label={`Show details for ${resource.name}`} onClick={(event) => { event.currentTarget.focus(); onInspect(resource); }}>
-            <Info size={14} />
-          </button>
-          {resource.url ? (
-            <button className="svc-action" type="button" aria-label={`Open ${resource.name} in a new tab`} onClick={() => onOpen(resource)}>
-              <ExternalLink size={14} />
-            </button>
-          ) : null}
-        </span>
-      </footer>
-    </article>
-  );
-}
-
-export function DashboardConsole({
-  data,
-  username,
-  systemSettings,
-  onRefresh,
-  onPatchResource,
-  onRunCheck,
-  onPatchGroup,
-  onOpenServices,
-  onAddServiceTemplate,
-  onOpenSettings,
-  onEditService,
-  onReorder
-}: {
-  data: AppData;
-  username: string;
-  systemSettings: SystemSettingsDto;
-  onRefresh: () => Promise<void>;
-  onPatchResource: (id: string, body: Record<string, unknown>) => Promise<void>;
-  onRunCheck: (resource: DashboardResource) => Promise<void>;
-  onPatchGroup: (id: string, body: Record<string, unknown>) => Promise<void>;
-  onOpenServices: () => void;
-  onAddServiceTemplate: (templateId: string) => void;
-  onOpenSettings: (section?: SettingsSection) => void;
-  onEditService: (resource: DashboardResource) => void;
-  onReorder: (orderedIds: string[]) => Promise<void>;
-}) {
+export function DashboardConsole({ data, username, systemSettings, onRefresh, onPatchResource, onRunCheck, onPatchGroup,
+  onOpenServices, onAddServiceTemplate, onOpenSettings, onEditService, onReorder, mode, onModeChange: setMode,
+}: DashboardProps) {
   const [query, setQuery] = useState("");
-  const [mode, setMode] = useState<DashboardMode>(readDashboardMode);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [density, setDensity] = useState<Density>(readDensity);
   const serviceDensity = mode === "launchpad" ? "grid" : density;
@@ -850,12 +692,8 @@ export function DashboardConsole({
   const now = useClock();
 
   useEffect(() => {
-    localStorage.setItem(DENSITY_KEY, density);
+    preferences.setItem(DENSITY_KEY, density);
   }, [density]);
-
-  useEffect(() => {
-    localStorage.setItem(DASHBOARD_MODE_KEY, mode);
-  }, [mode]);
 
   const resources = useMemo(
     () => dashboardResources(data.dashboard.groups, data.dashboard.ungroupedResources),
@@ -1010,13 +848,6 @@ export function DashboardConsole({
     setInspectedId(id);
   }
 
-  function editResource(id: string) {
-    const resource = resourceById(id);
-    if (resource) {
-      onEditService(resource);
-    }
-  }
-
   function runResourceById(id: string) {
     const resource = resourceById(id);
     if (resource) {
@@ -1138,35 +969,14 @@ export function DashboardConsole({
     );
   }
 
-  const serviceDirectory = (
-    <>
-      {checkError ? <div className="app-error">{checkError}</div> : null}
-      <div className="hp-service-groups">
-        {data.dashboard.ungroupedResources.some(r => !isBookmark(r)) && renderCards("ungrouped", data.dashboard.ungroupedResources.filter(r => !isBookmark(r)))}
-        {data.dashboard.groups.map(group => {
-          const items = group.resources.filter(r => !isBookmark(r));
-          if (!items.length) return null;
-          return <section className="service-group" key={group.id}>
-            <div className="service-group-header">
-              <button className="group-toggle" type="button" aria-expanded={!group.collapsed} onClick={() => onPatchGroup(group.id, { collapsed: !group.collapsed })}>
-                {group.collapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}<h3>{group.name}</h3>
-              </button>
-            </div>
-            {!group.collapsed && renderCards(group.id, items)}
-          </section>;
-        })}
-        {!directoryResources.length && <p className="muted-copy">Add your first service with Manage services.</p>}
-      </div>
-    </>
-  );
-
   const overlays = (
     <>
       {inspected ? (
         <ServiceDrawer
           resource={inspected}
           checking={checkingResourceId === inspected.id}
-          onClose={() => setInspectedId(null)}
+          actionError={checkError}
+          onClose={() => { setInspectedId(null); setCheckError(null); }}
           onOpen={openResource}
           onFavorite={(item) => void onPatchResource(item.id, { favorite: !item.favorite })}
           onRunCheck={(item) => void runCheck(item)}
@@ -1208,15 +1018,6 @@ export function DashboardConsole({
 
   const dateLine = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
   const clock = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
-  if (mode === "launchpad") {
-    return (
-      <main className="view-shell dashboard-view launchpad-view homepage-shell">
-        <BrowserHomepage username={username} now={now} settings={systemSettings} onOperations={() => setMode("operations")} onSettings={onOpenSettings} services={resources.filter(r => !isBookmark(r))} serviceDirectory={serviceDirectory} onInspectService={resource => setInspectedId(resource.id)} />
-        {overlays}
-      </main>
-    );
-  }
 
   return (
     <main className="view-shell dashboard-view">
@@ -1482,7 +1283,7 @@ export function DashboardConsole({
         </div>
       </div>
 
-      {checkError ? <div className="app-error">{checkError}</div> : null}
+      {checkError && !inspected ? <div className="app-error">{checkError}</div> : null}
 
       {offlineResources.length > 0 && statusFilter === "all" && !query ? (
         <section className="attention-strip" aria-label="Services needing attention">
@@ -1526,7 +1327,7 @@ export function DashboardConsole({
         </section>
       ) : null}
 
-      {resources.length === 0 ? (
+      {directoryResources.length === 0 ? (
         <EmptyPanel
           icon={<Server size={36} />}
           title="No services yet"

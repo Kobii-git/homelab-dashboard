@@ -75,3 +75,56 @@ interaction measurements including automation overhead, not percentile or networ
 
 See [browser setup](BROWSER_HOME.md), [private HTTPS](PRIVATE_HTTPS.md),
 [backup and recovery](BACKUP_AND_RESTORE.md), and the [optional backlog](HOMEPAGE_BACKLOG.md).
+
+## Performance follow-up (2026-10-04)
+
+**VERIFIED:** `HOMEPAGE_CROSS_BROWSER=1 npm run validate` passed all TypeScript projects,
+114 Vitest tests across 13 files, the production build, and 186 Playwright tests across Chromium,
+Firefox, and WebKit. Both npm audits reported zero vulnerabilities; notices and stale-file checks
+also passed.
+
+**VERIFIED:** the initial JavaScript entry decreased from 523,344 to 386,429 bytes (26.2%).
+The build retains originals and generates 24 smaller compressed JS/CSS variants; the entry is
+118,141 bytes with gzip and 101,345 bytes with Brotli. Home requests no Operations, Settings,
+or administrative editor chunks. The synthetic service fixture with 60 history results produces
+a summary payload less than half the full dashboard payload, with identical current signals.
+
+Private data stays in memory and clears on logout/session expiry. The refresh tests cover shared
+reads, hidden tabs, unchanged revisions, obsolete replies, failed reads, and saved revisions
+overtaking an older revision check. Update checks cover build identity, draft confirmation,
+explicit discard/reload, and unavailable lazy chunks. Responsive, keyboard, focus, contrast,
+reduced-motion, and normal-motion scenarios remain covered. No browser settings were changed.
+
+**VERIFIED:** three local repetitions per browser measured navigation to usable Google search
+with normal motion and a fresh authenticated browser context for each cold/warm pair. Bookmark
+measurements use the deterministic 5,000-link fixture, 60 rendered rows, and three filter/paging
+repetitions. Request counts are observed browser request events through usable search, including
+cache hits where the engine reports them; they are not counts of wire downloads.
+
+| Browser | Cold / warm startup median | Cold / warm request median | 5,000-link filter / paging median | Interaction requests |
+|---|---:|---:|---:|---:|
+| Chromium | 104.0 / 37.9 ms | 20 / 20 | 17.8 / 39.6 ms | 0 |
+| Firefox | 149.7 / 87.3 ms | 20 / 13 | 30.8 / 77.9 ms | 0 |
+| WebKit | 202.5 / 52.9 ms | 20 / 20 | 29.3 / 79.7 ms | 0 |
+
+These small headless samples establish a repeatable diagnostic baseline, not a production latency
+guarantee or evidence of a startup timing improvement. Earlier local probes recorded Chromium
+88 / 36 ms and Firefox 131 / 75 ms; the reduced bundle size and independent loading are verified,
+but the reported intermittent Firefox stalls remain **UNKNOWN** and were not reproduced here.
+The browser tests attach raw samples as `startup-performance.json` and `bookmark-performance.json`.
+
+**VERIFIED:** a disposable compiled-server production startup/health smoke and optional private
+HTTPS Compose configuration parsing passed. Local `docker build` checks for the dashboard and
+`deploy/private-https` passed. The dashboard image passed production startup/health with a non-root
+user, read-only root, dropped capabilities, and no-new-privileges; data was temporary memory-backed
+storage. `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` passed in the pinned
+proxy image, offline with synthetic DNS-token input.
+
+**VERIFIED:** the live Caddy test retained the supplied encoding/proxy routes and used a disposable
+internal CA in an isolated Docker network. Certificate verification remained enabled. Authenticated
+JSON negotiated gzip/zstd; gzip JSON and static asset decompression matched identity responses.
+`Vary: Accept-Encoding` and private `no-store` remained present. Authentication, large mutation
+responses, and bookmark exports stayed uncompressed. Test containers, their network, certificates,
+databases, and local image tags were removed. Actual external DNS certificate issuance and LAN/VPN
+deployment remain separate rollout checks. No schema migration, dependency change, commit, push,
+publication, or deployment is included.

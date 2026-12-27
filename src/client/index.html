@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0e1112" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/home-192.png" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1112'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%232dd4bf' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%232dd4bf'/%3E%3C/svg%3E"
@@ -11,6 +13,22 @@
     <title>Homelab Dashboard</title>
   </head>
   <body>
+    <template id="public-search">
+      <main id="early-home" class="browser-home loading-screen startup-home">
+        <h1>Homelab Dashboard</h1>
+        <form class="hp-google-search" role="search" aria-label="Google">
+          <span class="hp-google-mark" aria-hidden="true">G</span>
+          <input type="search" aria-label="Search Google" autocomplete="off" placeholder="Search Google…" />
+          <button class="primary-button" type="submit" aria-label="Search Google">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="8" /><path d="m17 17 5 5" />
+            </svg>
+            <span>Search</span>
+          </button>
+        </form>
+        <p role="status">Loading</p>
+      </main>
+    </template>
     <div id="root"></div>
     <script type="module" src="/main.tsx"></script>
   </body>

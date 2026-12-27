@@ -11,8 +11,8 @@
 | Stale duplicate check | `npm run check:stale-files` | `package.json` | VERIFIED | Rejects filenames matching the repository's stale-copy pattern, not arbitrary duplicate content. |
 | Type checking | `npm run typecheck` | `package.json` + TypeScript configs | VERIFIED | Covers server, shared, client, tests, scripts, and test/build configs after this pass. |
 | Unit/integration routes | `npm test` | `package.json` + `vitest.config.ts` | VERIFIED | Uses a temporary SQLite database with cleanup; tests run sequentially. |
-| Production build | `npm run build` | `package.json` | VERIFIED | Removes and recreates ignored `dist/`; generates Prisma Client. |
-| Browser/accessibility | `npm run test:e2e` | `package.json` + Playwright config | VERIFIED | Builds first, uses Chromium by default (optional HOMEPAGE_CROSS_BROWSER matrix) and a temporary SQLite database, and requires port 4180. |
+| Production build | `npm run build` | `package.json` | VERIFIED | Removes and recreates ignored `dist/`; generates Prisma Client and Brotli/gzip JS/CSS variants. |
+| Browser/accessibility | `npm run test:e2e` | `package.json` + Playwright config | VERIFIED | Builds first, uses Chromium by default, adds Firefox with `HOMEPAGE_FIREFOX=1`, and adds Firefox/WebKit with `HOMEPAGE_CROSS_BROWSER=1` and a temporary SQLite database, and requires port 4180. |
 | Development | `npm run dev:all` | `package.json` | DECLARED | Long-running; applies the default development schema before listening on 4173/5173. |
 | Production process | `npm start` | `package.json` | DECLARED | Requires a completed build, configured database, and valid production environment. |
 | Disposable schema push | `DATABASE_URL=file:/absolute/disposable.db npm run db:push` | `package.json` + Prisma | VERIFIED | Never point this command at real data during validation; no versioned migration history exists. |

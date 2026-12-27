@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type Ref } from "react";
 
 export function initialsFor(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
@@ -15,12 +15,12 @@ export function bookmarkLogo(url: string): string | undefined {
   return undefined;
 }
 
-export function IconFrame({ name, src, size = 40, onError }: {
-  name: string; src?: string; size?: number; onError?: () => void;
+export function IconFrame({ name, src, size = 40, onError, frameRef }: {
+  name: string; src?: string; size?: number; onError?: () => void; frameRef?: Ref<HTMLSpanElement>;
 }) {
   const [failedSource, setFailedSource] = useState<string>();
   const showImage = src && failedSource !== src;
-  return <span className={`site-icon ${showImage ? "svc-img" : "svc-avatar"}`}
+  return <span ref={frameRef} className={`site-icon ${showImage ? "svc-img" : "svc-avatar"}`}
     style={{ width: size, height: size, fontSize: Math.max(11, Math.round(size * .34)) }} aria-hidden="true">
     {showImage ? <img src={src} alt="" width={size} height={size} loading="lazy"
       onError={() => { setFailedSource(src); onError?.(); }} /> : initialsFor(name)}

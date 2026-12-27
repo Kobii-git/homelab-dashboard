@@ -10,3 +10,9 @@ export function getClientBuildInfo(): BuildInfo {
 export function formatClientBuildLabel(): string {
   return formatBuildLabel(getClientBuildInfo());
 }
+
+export function isNewBuild(client: BuildInfo, server: Partial<BuildInfo>): boolean {
+  return Boolean(server.version && server.version !== client.version)
+    || (/^[a-f0-9]{7}$/i.test(server.gitSha ?? "") && /^[a-f0-9]{7}$/i.test(client.gitSha)
+      && server.gitSha?.toLowerCase() !== client.gitSha.toLowerCase());
+}

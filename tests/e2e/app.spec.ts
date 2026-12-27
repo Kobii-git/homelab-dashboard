@@ -156,12 +156,16 @@ test("Launchpad is the device default, searches Google, and remembers the select
 
   await operations.click();
   await expect(page.getByRole("group", { name: "Dashboard view" }).getByRole("button", { name: "Operations" })).toHaveClass(/active/);
+  await expect(page.getByRole("heading", { name: "Lab Command Center" })).toBeVisible();
+  const homepageLoaded = page.waitForResponse(response => response.url().endsWith("/api/homepage"));
   await page.reload();
+  await homepageLoaded;
   await expect(page.getByRole("group", { name: "Dashboard view" }).getByRole("button", { name: "Operations" })).toHaveClass(/active/);
+  await expect(page.getByRole("heading", { name: "Lab Command Center" })).toBeVisible();
 });
 
 test("an empty Launchpad shows focused onboarding and Operations stays signal-only", async ({ page }) => {
-  await page.route("**/api/dashboard", (route) => route.fulfill({ json: emptyDashboard }));
+  await page.route("**/api/dashboard**", (route) => route.fulfill({ json: emptyDashboard }));
   await login(page);
 
   await expect(page.getByRole("heading", { name: "Your day, one place." })).toBeVisible();
@@ -497,7 +501,10 @@ test("authenticated views, palette, and drawer have no serious axe violations", 
 
 test("a rejected authenticated refresh returns to login with an expiry message", async ({ page }) => {
   await login(page);
-  await page.route("**/api/dashboard", (route) => route.fulfill({ status: 401, json: { error: "Authentication required" } }));
+  await expect(page.getByRole("button", { name: "Show details for OPNsense Gateway" })).toBeVisible();
+  // Finish the initial refresh before replacing its response; focus deduplicates in-flight work.
+  await page.waitForLoadState("networkidle");
+  await page.route("**/api/dashboard**", (route) => route.fulfill({ status: 401, json: { error: "Authentication required" } }));
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByText(/session expired or was invalidated/i)).toBeVisible();
 });
@@ -508,35 +515,37 @@ test("a transient background failure keeps the service list without a global err
   await expect(page.getByRole("heading", { name: "Services", exact: true })).toBeVisible();
 
   await page.route("**/api/homepage", (route) => route.fulfill({ status: 500, json: { error: "Internal server error" } }));
+  const actualRevision = (await (await page.request.get("/api/config/revision")).json()).revision;
+  await page.route("**/api/config/revision", route => route.fulfill({ json: { revision: actualRevision + 1 } }));
   const homeFailure = page.waitForResponse((response) => response.url().endsWith("/api/homepage") && response.status() === 500);
   await page.evaluate(() => window.dispatchEvent(new Event("homepage:changed")));
   await homeFailure;
   await expect(page.locator(".app-error")).toHaveCount(0);
   await expect(page.locator(".loading-strip")).toHaveCount(0);
 
-  await page.route("**/api/dashboard", (route) => route.fulfill({ status: 500, json: { error: "Internal server error" } }));
-  const firstFailure = page.waitForResponse((response) => response.url().endsWith("/api/dashboard") && response.status() === 500);
+  await page.route("**/api/dashboard**", (route) => route.fulfill({ status: 500, json: { error: "Internal server error" } }));
+  const firstFailure = page.waitForResponse((response) => /\/api\/dashboard(?:\/summary)?$/.test(response.url()) && response.status() === 500);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await firstFailure;
   await expect(page.locator(".app-error")).toHaveCount(0);
   await expect(page.locator(".loading-strip")).toHaveCount(0);
 
-  const secondFailure = page.waitForResponse((response) => response.url().endsWith("/api/dashboard") && response.status() === 500);
+  const secondFailure = page.waitForResponse((response) => /\/api\/dashboard(?:\/summary)?$/.test(response.url()) && response.status() === 500);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await secondFailure;
   await expect(page.getByText("Dashboard refresh is failing. Showing the last loaded data.")).toBeVisible();
   await expect(page.locator(".loading-strip")).toHaveCount(0);
 
-  await page.unroute("**/api/dashboard");
-  const recovery = page.waitForResponse((response) => response.url().endsWith("/api/dashboard") && response.status() === 200);
+  await page.unroute("**/api/dashboard**");
+  const recovery = page.waitForResponse((response) => /\/api\/dashboard(?:\/summary)?$/.test(response.url()) && response.status() === 200);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await recovery;
   await expect(page.locator(".app-error")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Services", exact: true })).toBeVisible();
 
-  await page.route("**/api/dashboard", (route) => route.fulfill({ status: 500, json: { error: "Internal server error" } }));
+  await page.route("**/api/dashboard**", (route) => route.fulfill({ status: 500, json: { error: "Internal server error" } }));
   await page.getByRole("button", { name: "Sync" }).click();
-  await expect(page.locator(".app-error")).toHaveText("Internal server error");
+  await expect(page.locator(".app-error")).toContainText("Internal server error");
 });
 
 test("public status distinguishes unknown state and recovers from fetch errors", async ({ page }) => {

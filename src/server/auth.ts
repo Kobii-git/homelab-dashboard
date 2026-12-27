@@ -190,25 +190,34 @@ export async function isAuthenticated(
   prisma: PrismaClient,
   now = new Date()
 ): Promise<boolean> {
+  return Boolean(await authenticatedSession(request, env, prisma, now));
+}
+
+export async function authenticatedSession(
+  request: FastifyRequest,
+  env: AppEnv,
+  prisma: PrismaClient,
+  now = new Date()
+): Promise<SessionPayload | null> {
   const token = request.cookies?.[SESSION_COOKIE];
-  if (!token) return false;
+  if (!token) return null;
   const separator = token.lastIndexOf(".");
-  if (separator <= 0) return false;
+  if (separator <= 0) return null;
   const encoded = token.slice(0, separator);
   const signature = token.slice(separator + 1);
   const expectedSignature = crypto.createHmac("sha256", env.cookieSecret).update(encoded).digest("base64url");
-  if (!safeEqual(signature, expectedSignature)) return false;
+  if (!safeEqual(signature, expectedSignature)) return null;
 
   const payload = parseSessionPayload(encoded);
-  if (!payload) return false;
+  if (!payload) return null;
   const current = Math.floor(now.getTime() / 1000);
-  if (payload.iat > current + 60 || payload.exp <= current || payload.exp <= payload.iat) return false;
-  if (payload.exp - payload.iat > env.sessionMaxAgeSeconds) return false;
-  if (payload.version !== (await getSessionVersion(prisma))) return false;
+  if (payload.iat > current + 60 || payload.exp <= current || payload.exp <= payload.iat) return null;
+  if (payload.exp - payload.iat > env.sessionMaxAgeSeconds) return null;
+  if (payload.version !== (await getSessionVersion(prisma))) return null;
 
   const material = await getCredentialMaterial(env, prisma);
-  if (!material) return false;
-  return safeEqual(payload.credentialTag, credentialFingerprint(material, env.cookieSecret));
+  if (!material) return null;
+  return safeEqual(payload.credentialTag, credentialFingerprint(material, env.cookieSecret)) ? payload : null;
 }
 
 type ReauthPayload = {

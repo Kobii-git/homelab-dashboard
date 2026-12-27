@@ -9,12 +9,13 @@ import type { HomepageController } from "./useHomepage";
 type OpenFolder = { id: string; name: string; anchor: HTMLElement; focus: boolean };
 const menuItems = '[role="menuitem"]:not([disabled])';
 
-export function BookmarkMenu({ home, workspace, onWorkspace, onManage, folder, label = "Bookmarks", placement = "side" }: {
+export function BookmarkMenu({ home, workspace, onWorkspace, onManage, folder, roots, label = "Bookmarks", placement = "side" }: {
   home: HomepageController;
   workspace: WorkspaceId;
   onWorkspace: (workspace: WorkspaceId) => void;
   onManage: () => void;
   folder?: { id: string; name: string };
+  roots?: { id: string; name: string }[];
   label?: string;
   placement?: "side" | "below";
 }) {
@@ -25,8 +26,8 @@ export function BookmarkMenu({ home, workspace, onWorkspace, onManage, folder, l
   const hoverTimer = useRef<number | undefined>(undefined);
   const id = useId();
   const rootId = `${id}-root`;
-  const folders = home.snapshot?.data.collections.filter(c => c.workspaceId === workspace).sort((a, b) => a.sortOrder - b.sortOrder) ?? [];
-  const bookmarks = home.snapshot?.bookmarks.filter(b => b.workspaceId === workspace && !b.deletedAt) ?? [];
+  const folders = !open ? [] : home.snapshot?.data.collections.filter(c => c.workspaceId === workspace).sort((a, b) => a.sortOrder - b.sortOrder) ?? [];
+  const bookmarks = !open ? [] : home.snapshot?.bookmarks.filter(b => b.workspaceId === workspace && !b.deletedAt) ?? [];
 
   function cancelHover() { window.clearTimeout(hoverTimer.current); }
   function close(restoreFocus = true) {
@@ -82,14 +83,14 @@ export function BookmarkMenu({ home, workspace, onWorkspace, onManage, folder, l
     const parent = path[level - 1];
     const parentId = parent?.id ?? folder?.id ?? null;
     const rows = [
-      ...folders.filter(c => c.parentId === parentId).map(c => ({ kind: "folder" as const, value: c })),
-      ...bookmarks.filter(b => b.collectionId === parentId).map(b => ({ kind: "link" as const, value: b })),
+      ...(roots && !parent ? roots : folders.filter(c => c.parentId === parentId)).map(c => ({ kind: "folder" as const, value: c })),
+      ...(roots && !parent ? [] : bookmarks.filter(b => b.collectionId === parentId)).map(b => ({ kind: "link" as const, value: b })),
     ];
     return <BookmarkPopup
       key={`${workspace}-${parentId ?? "root"}`}
       id={parent ? `${id}-${parent.id}` : rootId}
       owner={id}
-      label={parent?.name ?? folder?.name ?? `${workspace === "work" ? "Work" : "Home"} bookmarks`}
+      label={parent?.name ?? folder?.name ?? (roots ? label : `${workspace === "work" ? "Work" : "Home"} bookmarks`)}
       anchor={narrow ? trigger.current! : parent?.anchor ?? trigger.current!}
       nested={!narrow && (level > 0 || placement === "side")}
       focus={narrow || !parent || parent.focus}
@@ -136,7 +137,7 @@ export function BookmarkMenu({ home, workspace, onWorkspace, onManage, folder, l
         {home.error && <button type="button" role="menuitem" tabIndex={-1} onClick={() => void home.refresh()}>Couldn’t load bookmarks · Retry</button>}
         {!home.snapshot && !home.error && <button type="button" role="menuitem" disabled>Loading bookmarks…</button>}
         <div role="separator" />
-        {!folder && <button type="button" role="menuitem" tabIndex={-1} onClick={() => { cancelHover(); setPath([]); onWorkspace(workspace === "home" ? "work" : "home"); }}><Repeat2 size={15} /><span>Switch to {workspace === "home" ? "Work" : "Home"} bookmarks</span></button>}
+        {!folder && !roots && <button type="button" role="menuitem" tabIndex={-1} onClick={() => { cancelHover(); setPath([]); onWorkspace(workspace === "home" ? "work" : "home"); }}><Repeat2 size={15} /><span>Switch to {workspace === "home" ? "Work" : "Home"} bookmarks</span></button>}
         <button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(); onManage(); }}><Settings2 size={15} /><span>Manage bookmarks</span></button>
       </> : null}
     />;
@@ -160,7 +161,7 @@ export function BookmarkMenu({ home, workspace, onWorkspace, onManage, folder, l
           document.getElementById(rootId)?.querySelector<HTMLElement>(menuItems)?.focus();
         }
       }}
-    >{folder ? <Folder size={19} /> : <Bookmark size={19} />}<span className="nav-label">{folder?.name ?? label}</span><ChevronDown className="bookmark-nav-chevron" size={14} /></button>
+    >{folder || roots ? <Folder size={19} /> : <Bookmark size={19} />}<span className="nav-label">{folder?.name ?? label}</span><ChevronDown className="bookmark-nav-chevron" size={14} /></button>
     {open && trigger.current && createPortal(narrow ? panel(path.length) : <>{panel(0)}{path.map((_, index) => panel(index + 1))}</>, document.body)}
   </>;
 }

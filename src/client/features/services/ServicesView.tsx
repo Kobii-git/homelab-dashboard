@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from "../../lib/unsavedChanges";
 import { Activity, AlertTriangle, ChevronDown, ChevronUp, Copy, Plus, Pencil, Save, Server, ShieldCheck, Trash2, Wifi } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { HEALTH_CHECK_TYPES, HEALTH_STATUSES, MONITORING_MODES, RESOURCE_KINDS } from "../../../shared/types";
@@ -113,6 +114,7 @@ export function ServicesView({
   const [testingCheck, setTestingCheck] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  useUnsavedChanges("Services and health checks", Boolean(editMode || formMode), "settings");
 
   useEffect(() => {
     if (editResource) setActiveTab("resource");

@@ -18,6 +18,14 @@ admin sessions. Trash retains bookmarks until explicitly deleted; backups can re
 Monitoring histories are pruned by the limits in source; no automatic deletion of operator backups is
 provided. Configuration exports contain private content and are not encrypted by the app.
 
+On trusted HTTPS browsers, separate opt-ins save encrypted favorite links or a larger dashboard
+copy. The latter stores Home and Work in IndexedDB, including trash, saved workspace text,
+settings, service directory, selected backgrounds and short-lived utility results. Optional
+read-only offline access uses a separate local passphrase and a smaller copy of links and
+last known service states. You choose whether to include saved notes and timesheets offline.
+A disconnected device cannot learn of remote sign-out until it reconnects. Remove the copy on
+the device or clear site data before sharing it. See [browser storage and offline access](docs/BROWSER_HOME.md#save-the-dashboard-on-a-trusted-device).
+
 ## External requests
 
 There is no analytics or crash-reporting SDK in the reviewed application. Optional features still

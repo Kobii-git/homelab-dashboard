@@ -85,7 +85,7 @@ test.describe("Launchpad in the device time zone", () => {
 
   test("services stay free of summary totals and ungrouped headings", async ({ page }) => {
     let status: "unknown" | "online" = "unknown";
-    await page.route("**/api/dashboard", async (route) => {
+    await page.route("**/api/dashboard**", async (route) => {
       const response = await route.fetch();
       const data = await response.json();
       const resources: DashboardResource[] = [...data.ungroupedResources, ...data.groups.flatMap((group: { resources: DashboardResource[] }) => group.resources)];
@@ -138,9 +138,12 @@ test("Home services lead below search and wrap side by side without rewriting sa
     for (const width of [320, 390, 768, 1440, 1920]) {
       await page.setViewportSize({ width, height: 1100 });
       await page.locator(".workspace-scroll").evaluate(el => { el.scrollTop = 0; });
-      const searchBox = (await page.getByRole("search", { name: "Google", exact: true }).boundingBox())!;
-      const sectionBox = (await services.boundingBox())!;
-      expect(sectionBox.y).toBeGreaterThanOrEqual(searchBox.y + searchBox.height);
+      // Read both positions in one frame: independently loaded content can shift the page.
+      await expect.poll(() => page.evaluate(() => {
+        const search = document.querySelector('[role="search"][aria-label="Google"]')!.getBoundingClientRect();
+        const section = document.querySelector(".hp-widget-services")!.getBoundingClientRect();
+        return section.top - search.bottom;
+      })).toBeGreaterThanOrEqual(0);
       await expect.poll(async () => {
         const section = await services.boundingBox();
         const grid = await page.locator(".hp-grid").boundingBox();

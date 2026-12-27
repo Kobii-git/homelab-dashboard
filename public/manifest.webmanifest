@@ -1,0 +1,14 @@
+{
+  "name": "Homelab Dashboard",
+  "short_name": "Homelab",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#1a2430",
+  "theme_color": "#0e1112",
+  "icons": [
+    { "src": "/home-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/home-512.png", "type": "image/png", "sizes": "512x512" }
+  ]
+}

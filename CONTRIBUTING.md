@@ -56,11 +56,24 @@ The canonical repository is [Kobii-git/homelab-dashboard on GitHub](https://gith
 
 GitHub Actions in `.github/workflows/` is the canonical pipeline. Do not commit credentials, local databases, build output, dependency directories, private keys, or plaintext environment files. Images use GHCR over trusted HTTPS; GitHub Actions signs image digests with its OIDC identity. See `GITHUB.md`.
 
+CI uses Node 22 and runs Chromium and Firefox. After a Playwright update, install the matching
+browser builds before running the same checks locally.
+
+```sh
+npm ci
+npx playwright install chromium firefox
+HOMEPAGE_FIREFOX=1 npm run validate
+```
+
+To rerun Firefox alone after building, use `HOMEPAGE_FIREFOX=1 npx playwright test --project=firefox`.
+The build generates Brotli/gzip JS/CSS variants using Node and serves them through the existing static plugin.
+
 For the homepage browser matrix, install the Playwright Chromium/Firefox/WebKit binaries, then run
 `HOMEPAGE_CROSS_BROWSER=1 npm run test:e2e`. Files run serially against a disposable database because
 configuration revisions are shared. Real Safari, Edge, and Brave smoke checks remain distinct from
-engine-level automation. ZIP and HTML parsing use pinned fflate/parse5 dependencies; Vitest is pinned
-to the patched 4.1.11 release.
+engine-level automation. ZIP and HTML parsing use pinned fflate and parse5 dependencies.
+Check `package.json` for the selected Vitest version. Prisma 6.19.3 pins an older version of
+`effect` through `@prisma/config`. Recheck that scoped override when updating Prisma.
 
 To smoke-test an installed Microsoft Edge in a disposable profile, use `HOMEPAGE_EDGE=1 npx playwright test --project=edge`. This does not use your everyday browser profile.
 

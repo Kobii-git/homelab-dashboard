@@ -32,6 +32,21 @@ enforce same-origin/fetch-site rules. Central hooks set CSP, frame, content-type
 permissions, cross-origin isolation/resource, cache, and HSTS headers in HTTPS mode. Central error
 handling avoids returning internal exceptions for server failures.
 
+A browser can opt into storing favorite bookmark links encrypted with AES-GCM. The key is derived
+for the active session and issued only after server-side validation over HTTPS, via a `no-store`
+response. Keep the session cookie HTTP-only and keep the derived key in memory. The app clears the
+device copy on sign-out, detected session expiry, or removal of opt-in.
+
+The independent dashboard opt-in derives a distinct session key over the same authenticated
+HTTPS channel. AES-GCM binds rows to profile, section, expiry, revision and save time. The offline
+option creates a separate random key for a reduced read-only copy, wrapped separately for online
+updates and offline use. The latter uses the local passphrase with a random salt and PBKDF2-SHA256
+at 600,000 iterations. Neither the passphrase nor an unwrapped key belongs in durable storage.
+Only active HTTP(S) links with no URL credentials, last known service states and explicitly selected
+saved notes and timesheets belong in the offline view. Keep session checks authoritative on
+reconnection. Remote revocation cannot reach a disconnected device. Local expiry depends on
+the device clock and does not guarantee remote erasure.
+
 Do not bypass these hooks, weaken headers, or add inline/script/network sources without a concrete
 need and matching tests. Review login/setup rate limits and structured security records whenever
 authentication behavior changes.

@@ -21,7 +21,7 @@ or cross-cutting changes. Any skipped gate must be reported with the reason and 
 
 ## Aggregate gates
 
-- `npm run validate` is the canonical full local gate: stale-copy check, all TypeScript projects,
+- `npm run validate` is the canonical full local gate: dependency notices, stale-copy check, all TypeScript projects,
   Vitest, production build, Playwright/axe, and both npm audits.
 - The GitHub workflow is the canonical publication pipeline. CI adds scanners, startup/container smokes, ZAP, SBOM/provenance, and
   signature verification that the npm gate does not reproduce.
@@ -44,3 +44,19 @@ claim standards compliance from an automated scan alone.
 - Remove temporary known-bad fixtures and task-created disposable databases before handoff.
 - Inspect outputs and exit codes. A command that ran before a code/config change does not validate
   the changed state.
+
+## Browser performance gates
+
+CI installs and runs Chromium and Firefox (`HOMEPAGE_FIREFOX=1`). The optional full engine matrix
+also runs WebKit. Its page routing tests block worker registration so simulated responses reach
+the page. All three engines explicitly enable workers for the public cache, offline reload and
+automatic reconnection test, which checks that the search query survives. A separate worker-enabled
+test covers a controlled warm start, real cross-tab sign-out and draft clearing. Reduced-motion flows remain
+covered. Normal-motion cold/warm startup reports include the browser's public search readiness mark
+and the elapsed time through page load and the visible search locator. The separate `private-startup.json`
+report tracks the two session and setup reads, private navigation and bookmark folders in fresh
+contexts. Held requests cover early submission, selection transfer and setup failure with a fresh
+retry. The 5,000-bookmark interactions also emit local test
+artifacts. Performance assertions cover combined entry size, deferred chunks, independent Home loading,
+unchanged-revision request counts, compressed/static cache behavior and summary payload reduction.
+Timing reports are diagnostic measurements rather than CI percentile guarantees.

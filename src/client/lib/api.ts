@@ -200,8 +200,10 @@ export function getApiError(error: unknown): string {
   return error instanceof Error ? error.message : "Request failed";
 }
 
-async function parseResponse<T>(response: Response, path: string, reportError = true): Promise<T> {
+async function parseResponse<T>(response: Response, path: string, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted();
   const text = await response.text();
+  signal?.throwIfAborted();
   let data: ApiErrorBody = {};
 
   if (text) {
@@ -221,8 +223,6 @@ async function parseResponse<T>(response: Response, path: string, reportError = 
       // The mutation wrapper opens the accessible password dialog and retries once.
     } else if (response.status === 401 && path !== "/api/auth/login" && path !== "/api/auth/reauth") {
       window.dispatchEvent(new CustomEvent("homelab:session-expired"));
-    } else if (reportError) {
-      window.dispatchEvent(new CustomEvent("homelab:api-error", { detail: message }));
     }
     throw new ApiResponseError(message, response.status, data.code);
   }
@@ -230,9 +230,22 @@ async function parseResponse<T>(response: Response, path: string, reportError = 
   return data as T;
 }
 
-export async function apiGet<T>(path: string): Promise<T> {
-  const response = await fetch(path, { credentials: "include" });
-  return parseResponse<T>(response, path, false);
+export async function apiGet<T>(path: string, options?: { signal?: AbortSignal; prefer?: string }): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort(options?.signal?.reason);
+  if (options?.signal?.aborted) abort();
+  else options?.signal?.addEventListener("abort", abort, { once: true });
+  const deadline = setTimeout(() => controller.abort(new Error("The request timed out. Please try again.")), 15_000);
+  try {
+    const response = await fetch(path, {
+      credentials: "include", signal: controller.signal,
+      headers: options?.prefer ? { Prefer: options.prefer } : undefined
+    });
+    return await parseResponse<T>(response, path, controller.signal);
+  } finally {
+    clearTimeout(deadline);
+    options?.signal?.removeEventListener("abort", abort);
+  }
 }
 
 export async function apiSend<T>(
@@ -242,19 +255,12 @@ export async function apiSend<T>(
   headers?: Record<string, string>
 ): Promise<T> {
   const send = async (): Promise<T> => {
-    let response: Response;
-    try {
-      response = await fetch(path, {
-        method,
-        credentials: "include",
-        headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...headers },
-        body: body ? JSON.stringify(body) : undefined
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Network request failed";
-      window.dispatchEvent(new CustomEvent("homelab:api-error", { detail: message }));
-      throw error;
-    }
+    const response = await fetch(path, {
+      method,
+      credentials: "include",
+      headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...headers },
+      body: body ? JSON.stringify(body) : undefined
+    });
     return parseResponse<T>(response, path);
   };
 

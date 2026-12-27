@@ -15,12 +15,23 @@ export function useAnchoredPosition(anchor: HTMLElement, panel: RefObject<HTMLEl
       setPosition({ left: Math.max(8, Math.min(left, window.innerWidth - width - 8)) / scale, top: Math.max(8, Math.min(top, window.innerHeight - height - 8)) / scale });
     }
     place();
-    const frame = window.requestAnimationFrame(place);
+    // Focus and a parent popup's layout can settle after the first animation frame.
+    // Recheck after the next paint, then rely on observers rather than continuous polling.
+    let frame = window.requestAnimationFrame(() => {
+      place();
+      frame = window.requestAnimationFrame(place);
+    });
     const observer = new ResizeObserver(place);
+    observer.observe(anchor);
     if (panel.current) observer.observe(panel.current);
+    // A parent popup can move after a nested popup's first layout pass.
+    // Position changes do not trigger ResizeObserver, particularly in WebKit.
+    const parentPopup = anchor.closest('[role="menu"]');
+    const parentPosition = new MutationObserver(place);
+    if (parentPopup) parentPosition.observe(parentPopup, { attributes: true, attributeFilter: ["style"] });
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
-    return () => { observer.disconnect(); window.cancelAnimationFrame(frame); window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
+    return () => { observer.disconnect(); parentPosition.disconnect(); window.cancelAnimationFrame(frame); window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
   }, [anchor, panel, nested, alignEnd]);
   return position;
 }

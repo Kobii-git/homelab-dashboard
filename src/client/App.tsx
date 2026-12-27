@@ -1,20 +1,38 @@
-import { SettingsHub, type SettingsSection } from "./features/settings/SettingsHub";
+import { preferences, useStorageUnavailable } from "./lib/preferences";
+import { clearHomeModuleCache } from "./lib/homeModuleCache";
+import type { SettingsSection } from "./features/settings/SettingsHub";
+import { LazyView } from "./components/LazyView";
+import { HomeDashboard } from "./features/dashboard/HomeDashboard";
+import { DASHBOARD_MODE_KEY, DashboardModeSwitch, type DashboardMode } from "./features/dashboard/DashboardLaunchpad";
+import { useHomepageWorkspace } from "./features/homepage/useHomepageWorkspace";
+import { useViewScroll } from "./lib/useViewScroll";
+import { onResume } from "./lib/refresh";
+import { confirmDiscard, hasUnsavedChanges, ReloadProtection } from "./lib/unsavedChanges";
 import { ServiceLauncher } from "./features/services/ServiceLauncher";
 import { ModalSurface } from "./components/ModalSurface";
 import { Gauge, LayoutDashboard, Server, Settings, Shield, StickyNote } from "lucide-react";
+import { NoteDraftProvider } from "./features/homepage/Notes";
 import { NotesPage } from "./features/homepage/NotesPage";
-import { clearHomepageCache, type HomepageChangedDetail } from "./features/homepage/useHomepage";
+import { GoogleSearch, StartupSearch, captureSearch, type SearchDraft } from "./features/homepage/GoogleSearch";
+import { advanceHomepageRevision, clearHomepageCache, getHomepageRevision, refreshAfterServiceWrite, refreshHomepage, type HomepageChangedDetail } from "./features/homepage/useHomepage";
 import { TimesheetDraftProvider, useTimesheetDraftState } from "./features/homepage/TimesheetDrafts";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { cacheId } from "./lib/deviceCache";
+import { DeviceContext, useDeviceCache } from "./features/homepage/useDeviceCache";
+import { OfflineDashboard } from "./features/homepage/OfflineDashboard";
+import { useDeviceFavorites } from "./features/homepage/useDeviceFavorites";
+import type { requestSession, SetupStatus } from "./startupSession";
+import { FormEvent, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { AppSidebar } from "./components/AppSidebar";
 import { BuildBadge } from "./components/BuildBadge";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { InlineSpinner } from "./components/Primitives";
-import { DashboardConsole } from "./features/dashboard/DashboardConsole";
-import { ServicesView } from "./features/services/ServicesView";
+const loadOperations = () => import("./features/dashboard/DashboardConsole").then(module => ({ default: module.DashboardConsole }));
+const DashboardConsole = lazy(loadOperations);
+const ServicesView = lazy(() => import("./features/services/ServicesView").then(module => ({ default: module.ServicesView })));
 import { emptyAppData, type AppData, type AppView } from "./features/types";
-import { SettingsView } from "./features/settings/SettingsView";
+const SettingsView = lazy(() => import("./features/settings/SettingsView").then(module => ({ default: module.SettingsView })));
+const SettingsHub = lazy(() => import("./features/settings/SettingsHub").then(module => ({ default: module.SettingsHub })));
 import {
   apiGet,
   apiSend,
@@ -54,7 +72,7 @@ const navItems: Array<{ id: AppView; label: string; icon: React.ReactNode }> = [
   { id: "settings", label: "Settings", icon: <Settings size={18} /> }
 ];
 
-function LoginView({ onLogin, message }: { onLogin: () => void; message: string | null }) {
+function LoginView({ onLogin, message }: { onLogin: () => Promise<void>; message: string | null }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +84,7 @@ function LoginView({ onLogin, message }: { onLogin: () => void; message: string 
     setError(null);
     try {
       await apiSend("/api/auth/login", "POST", { username: username || undefined, password });
-      onLogin();
+      await onLogin();
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : "Login failed");
     } finally {
@@ -303,24 +321,56 @@ function applyLocalOrder(current: AppData, orderedIds: string[]): AppData {
   return deriveAppData(dashboard);
 }
 
-export function App() {
+export function App({ checkSession }: { checkSession: typeof requestSession }) {
+  const storageUnavailable = useStorageUnavailable();
   const timesheetDrafts = useTimesheetDraftState();
+  const deviceFavorites = useDeviceFavorites();
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
-  const [setupStatus, setSetupStatus] = useState<{ firstRun: boolean; needsAccount: boolean; needsSetupCode: boolean } | null>(null);
+  const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
   const [setupLoading, setSetupLoading] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
   const [view, setView] = useState<AppView>("dashboard");
+  const [mode, setMode] = useState<DashboardMode>(() => preferences.getItem(DASHBOARD_MODE_KEY) === "operations" ? "operations" : "launchpad");
+  const viewRef = useRef(view); viewRef.current = view;
+  const modeRef = useRef(mode); modeRef.current = mode;
+  const sessionGenerationRef = useRef(0);
+  const authenticatedRef = useRef(false);
+  const dataRequestRef = useRef<{ key: string; controller: AbortController; promise: Promise<void> } | null>(null);
+  const settingsRequestRef = useRef<{ controller: AbortController; promise: Promise<void> } | null>(null);
+  const revisionAbortRef = useRef<AbortController | null>(null);
+  const [loadedKind, setLoadedKind] = useState<string | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [settingsUpdatedAt, setSettingsUpdatedAt] = useState<string | null>(null);
   const [data, setData] = useState<AppData>(emptyAppData);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("homepage");
+  const [workspace] = useHomepageWorkspace();
+  const scrollKey = view === "dashboard" ? (mode === "launchpad" ? workspace : mode)
+    : view === "settings" ? `settings-${settingsSection}` : view === "notes" ? `notes-${workspace}` : view;
+  const scroll = useViewScroll(authenticated ? scrollKey : null);
+  const [hostRequested, setHostRequested] = useState(false);
+  const [inspectId, setInspectId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [revisionError, setRevisionError] = useState(false);
   const [systemSettings, setSystemSettings] = useState<SystemSettingsDto>(defaultSystemSettings);
+  const cache = useDeviceCache(systemSettings);
   const settingsRevisionRef = useRef<number | undefined>(undefined);
-  const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshStale, setRefreshStale] = useState(false);
   const [dataReady, setDataReady] = useState(false);
   const dataReadyRef = useRef(false);
   const backgroundRefreshFailuresRef = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+  const starting = useRef(false);
+  const startupInput = useRef<HTMLInputElement>(null);
+  const searchDraft = useRef<SearchDraft | null>(null);
+  // Keep the working public field until Home, recovery, login or setup mounts.
+  const keepEarlySearch = authenticated === null && !bootstrapError && mode === "launchpad" &&
+    Boolean(document.getElementById("early-home"));
+  useLayoutEffect(() => {
+    if (!keepEarlySearch) document.getElementById("early-home")?.remove();
+  }, [keepEarlySearch]);
   const [sessionMessage, setSessionMessage] = useState<string | null>(null);
   const [username, setUsername] = useState("admin");
   const [authSource, setAuthSource] = useState<"env" | "database">("database");
@@ -389,52 +439,122 @@ export function App() {
 
 
   function recordBackgroundRefreshFailure() {
+    setRefreshStale(true);
     backgroundRefreshFailuresRef.current += 1;
     if (backgroundRefreshFailuresRef.current >= 2) {
       setError("Dashboard refresh is failing. Showing the last loaded data.");
     }
   }
 
-  async function loadData({ background = false }: { background?: boolean } = {}) {
+  function dataKey() { return viewRef.current === "dashboard" && modeRef.current === "operations" ? "full" : "summary"; }
+  async function loadData({ background = false, force = false }: { background?: boolean; force?: boolean } = {}): Promise<void> {
+    if (!authenticatedRef.current) return;
+    const key = dataKey();
+    if (!force && dataRequestRef.current?.key === key) return dataRequestRef.current.promise;
+    dataRequestRef.current?.controller.abort();
+    const controller = new AbortController();
+    const generation = sessionGenerationRef.current;
     const initialLoad = !dataReadyRef.current;
-    if (initialLoad) setLoading(true);
-    else setRefreshing(true);
+    if (!initialLoad) setRefreshing(true);
     if (!background) setError(null);
-
-    try {
-      const dashboard = await apiGet<DashboardDto>("/api/dashboard");
-      setData(deriveAppData(dashboard));
-      dataReadyRef.current = true;
-      setDataReady(true);
-      backgroundRefreshFailuresRef.current = 0;
-      setError(null);
-    } catch (loadError) {
-      if (background && !initialLoad) recordBackgroundRefreshFailure();
-      else setError(loadError instanceof Error ? loadError.message : "Load failed");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
+    const promise = (async () => {
+      try {
+        const dashboard = key === "full"
+          ? await apiGet<DashboardDto>("/api/dashboard", { signal: controller.signal, prefer: "favorite-bookmarks" })
+          : await cache.summary(controller.signal);
+        if (controller.signal.aborted || generation !== sessionGenerationRef.current || key !== dataKey()) return;
+        setData(deriveAppData(dashboard));
+        dataReadyRef.current = true; setDataReady(true); setLoadedKind(key);
+        setUpdatedAt(new Date().toISOString());
+        backgroundRefreshFailuresRef.current = 0; setError(null); setRefreshStale(false);
+      } catch (loadError) {
+        if (controller.signal.aborted || generation !== sessionGenerationRef.current || key !== dataKey()) return;
+        if (background && !initialLoad) recordBackgroundRefreshFailure();
+        else setError(loadError instanceof Error ? loadError.message : "Load failed");
+      } finally {
+        if (dataRequestRef.current?.controller === controller) {
+          dataRequestRef.current = null; setRefreshing(false);
+        }
+      }
+    })();
+    dataRequestRef.current = { key, controller, promise };
+    return promise;
+  }
+  async function loadSystemSettings({ preserveDraft = false }: { preserveDraft?: boolean } = {}): Promise<void> {
+    if (!authenticatedRef.current) return;
+    if (settingsRequestRef.current) return settingsRequestRef.current.promise;
+    const controller = new AbortController();
+    const generation = sessionGenerationRef.current;
+    const promise = (async () => {
+      try {
+        const settings = await apiGet<SystemSettingsDto>("/api/settings", { signal: controller.signal });
+        if (controller.signal.aborted || generation !== sessionGenerationRef.current) return;
+        if (preserveDraft && hasUnsavedChanges("settings.system")) return;
+        if ((settings.revision ?? 0) < (settingsRevisionRef.current ?? 0)) return;
+        settingsRevisionRef.current = settings.revision;
+        setSystemSettings(settings); setSettingsError(null); setSettingsUpdatedAt(new Date().toISOString());
+      } catch (e) {
+        if (!controller.signal.aborted && generation === sessionGenerationRef.current) setSettingsError(e instanceof Error ? e.message : "Settings unavailable");
+      } finally { if (settingsRequestRef.current?.controller === controller) settingsRequestRef.current = null; }
+    })();
+    settingsRequestRef.current = { controller, promise };
+    return promise;
+  }
+  function advanceSettingsRevision(previous: number | undefined, revision: number) {
+    if (previous === undefined || settingsRevisionRef.current !== previous || revision <= previous) return;
+    settingsRevisionRef.current = revision;
+    setSystemSettings(current => ({ ...current, revision }));
   }
 
-  async function loadSystemSettings() {
-    const settings = await apiGet<SystemSettingsDto>("/api/settings");
-    settingsRevisionRef.current = Math.max(settingsRevisionRef.current ?? 0, settings.revision ?? 0);
-    setSystemSettings(settings);
+  function clearPrivateData() {
+    searchDraft.current = null;
+    setActionError(null); setRevisionError(false); setInspectId(null); setHostRequested(false);
+    setOpenAddServiceForm(false); setEditServiceId(null); setAddServiceTemplateId(null);
+    authenticatedRef.current = false;
+    sessionGenerationRef.current += 1;
+    dataRequestRef.current?.controller.abort(); dataRequestRef.current = null;
+    settingsRequestRef.current?.controller.abort(); settingsRequestRef.current = null;
+    revisionAbortRef.current?.abort(); revisionAbortRef.current = null;
+    if (reauthPromiseRef.current) finishReauthentication(new Error("Sign in again to continue."));
+    clearHomepageCache(); clearHomeModuleCache();
+    deviceFavorites.clear();
+    void cache.clear();
+    timesheetDrafts.setDraft(null);
+    settingsRevisionRef.current = undefined;
+    setSystemSettings(defaultSystemSettings); setSettingsError(null); setSettingsUpdatedAt(null);
+    setData(emptyAppData); dataReadyRef.current = false; setDataReady(false); setLoadedKind(null); setUpdatedAt(null);
+    backgroundRefreshFailuresRef.current = 0;
+    setRefreshing(false); setRefreshStale(false); setError(null);
   }
 
   async function checkAuth() {
-    const [me, status] = await Promise.all([
-      apiGet<{ authenticated: boolean; username?: string; authSource?: "env" | "database" }>("/api/auth/me"),
-      apiGet<{ firstRun: boolean; needsAccount: boolean; needsSetupCode: boolean }>("/api/setup/status")
-    ]);
+    const generation = sessionGenerationRef.current;
+    const { favoritesId, savedId, me, status } = await checkSession();
+    if (generation !== sessionGenerationRef.current) return;
+    if (savedId && me.authenticated && me.deviceCache && !status.firstRun && !status.needsAccount) {
+      const config = await cache.resume(savedId, me.deviceCache, () => generation === sessionGenerationRef.current);
+      if (generation !== sessionGenerationRef.current) return;
+      if (config) {
+        settingsRevisionRef.current = config.revision;
+        setSystemSettings(config);
+        setSettingsUpdatedAt(new Date().toISOString());
+      }
+    } else if (savedId && me.authenticated && (status.firstRun || status.needsAccount)) void cache.clear();
+    const input = startupInput.current;
+    if (input && me.authenticated && !status.firstRun && !status.needsAccount && modeRef.current === "launchpad") {
+      searchDraft.current = captureSearch(input);
+    }
+    authenticatedRef.current = me.authenticated;
     setAuthenticated(me.authenticated);
     if (me.username) setUsername(me.username);
     if (me.authSource) setAuthSource(me.authSource);
     setSetupStatus(status);
-    if (me.authenticated) {
-      await Promise.all([loadData(), loadSystemSettings()]);
-    } else settingsRevisionRef.current = undefined;
+    if (!me.authenticated) {
+      settingsRevisionRef.current = undefined;
+      if (favoritesId) deviceFavorites.clear();
+    } else if (favoritesId && me.deviceFavorites && !status.firstRun && !status.needsAccount) {
+      void deviceFavorites.unlock(favoritesId, me.deviceFavorites).catch(() => {});
+    }
   }
 
   async function completeSetup(usernameInput: string | null, password: string | null, setupCode: string | null, withDemo: boolean) {
@@ -466,83 +586,112 @@ export function App() {
       }
     }
 
-    await checkAuth();
+    await startDashboard();
     setSetupLoading(false);
   }
 
+  async function startDashboard() {
+    if (starting.current) return;
+    starting.current = true;
+    try { await checkAuth(); setBootstrapError(null); }
+    catch {
+      setAuthenticated(null);
+      setBootstrapError("Connect to your home network or VPN to load your dashboard.");
+    } finally { starting.current = false; }
+  }
+  useLayoutEffect(() => { void startDashboard(); }, []);
   useEffect(() => {
-    void checkAuth().catch((bootstrapFailure) => {
-      setBootstrapError(bootstrapFailure instanceof Error ? bootstrapFailure.message : "The dashboard could not start");
-    });
-  }, []);
+    if (!bootstrapError) return;
+    const reconnect = () => { if (!document.hidden && navigator.onLine) void startDashboard(); };
+    const initialOffline = !navigator.onLine;
+    // A LAN server can recover without an 'online' event. Keep the unlocked
+    // view mounted while checking, and never retry a rejected session.
+    const timer = cacheId() ? window.setInterval(reconnect, 20_000)
+      : initialOffline ? window.setInterval(() => {
+          if (!document.hidden && navigator.onLine) { window.clearInterval(timer); reconnect(); }
+        }, 1500) : undefined;
+    window.addEventListener("online", reconnect);
+    window.addEventListener("focus", reconnect);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", reconnect);
+      window.removeEventListener("focus", reconnect);
+    };
+  }, [bootstrapError]);
 
   useEffect(() => {
     function onSessionExpired() {
-      clearHomepageCache();
-      settingsRevisionRef.current = undefined;
+      clearPrivateData();
       setAuthenticated(false);
       setSessionMessage("Your session expired or was invalidated. Sign in again to continue.");
       setPaletteOpen(false);
-      setData(emptyAppData);
-      dataReadyRef.current = false;
-      setDataReady(false);
-    }
-    function onApiError(event: Event) {
-      const detail = (event as CustomEvent<string>).detail;
-      if (detail) setError(detail);
     }
     window.addEventListener("homelab:session-expired", onSessionExpired);
-    window.addEventListener("homelab:api-error", onApiError);
     return () => {
       window.removeEventListener("homelab:session-expired", onSessionExpired);
-      window.removeEventListener("homelab:api-error", onApiError);
     };
   }, []);
 
+  useEffect(() => { preferences.setItem(DASHBOARD_MODE_KEY, mode); }, [mode]);
+  const dashboardKind = dataKey();
   useEffect(() => {
-    if (!authenticated) {
-      return;
-    }
+    if (!authenticated) return;
+    dataRequestRef.current?.controller.abort(); dataRequestRef.current = null;
+    if (dashboardKind === "full") void loadOperations().catch(() => {});
+    void loadData();
+    if (settingsRevisionRef.current === undefined) void loadSystemSettings();
+    return () => { dataRequestRef.current?.controller.abort(); dataRequestRef.current = null; };
+  }, [authenticated, dashboardKind]);
 
-    let refreshing = false;
-    let lastRevision: number | null = null;
-    async function onFocus() {
-      if (document.hidden || refreshing) return;
-      refreshing = true;
+  useEffect(() => {
+    if (!authenticated) return;
+    let active = true;
+    const generation = sessionGenerationRef.current;
+    async function checkRevision() {
+      if (document.hidden || revisionAbortRef.current || !active) return false;
+      const controller = new AbortController();
+      revisionAbortRef.current = controller;
       try {
-        const current = await apiGet<{ revision: number }>("/api/config/revision");
-        await loadData({ background: true });
-        if (lastRevision !== current.revision) {
-          // Admin forms own drafts; refresh shared settings only outside the editor.
-          if (view !== "settings") await loadSystemSettings();
-          lastRevision = current.revision;
-        }
+        const current = await apiGet<{ revision: number }>("/api/config/revision", { signal: controller.signal });
+        if (!active || generation !== sessionGenerationRef.current || controller.signal.aborted) return false;
+        setRevisionError(false);
+        // Each read has its own deadline and in-flight request. A stalled widget cannot hold up health.
+        if ((getHomepageRevision() ?? -1) < current.revision) void refreshHomepage();
+        if ((settingsRevisionRef.current ?? -1) < current.revision && !hasUnsavedChanges("settings")) void loadSystemSettings({ preserveDraft: true });
+        return true;
       } catch {
-        recordBackgroundRefreshFailure();
-      } finally { refreshing = false; }
+        if (active && !controller.signal.aborted) setRevisionError(true);
+        return false;
+      } finally {
+        if (revisionAbortRef.current === controller) revisionAbortRef.current = null;
+      }
     }
-    const update = () => { void onFocus(); };
-    const timer = setInterval(update, 30000);
-    window.addEventListener("focus", update);
-    window.addEventListener("online", update);
-    const onHomepageChanged = (event: Event) => {
+    const health = async () => {
+      await loadData({ background: true });
+      return dataReadyRef.current && backgroundRefreshFailuresRef.current === 0;
+    };
+    const trigger = () => {
+      if (document.hidden || !active) return;
+      void health();
+      void checkRevision();
+    };
+    const stopHealth = onResume(health);
+    const stopRevision = onResume(checkRevision);
+    const timer = setInterval(trigger, 30_000);
+    const onChanged = (event: Event) => {
       const detail = (event as CustomEvent<HomepageChangedDetail>).detail;
       if (detail?.source === "local") {
-        lastRevision = Math.max(lastRevision ?? 0, detail.revision);
-        settingsRevisionRef.current = Math.max(settingsRevisionRef.current ?? 0, detail.revision);
-        if (detail.bookmarksChanged) void loadData({ background: true });
-      } else update();
+        advanceSettingsRevision(detail.previousRevision, detail.revision);
+        if (detail.bookmarksChanged && dataKey() === "full") void loadData({ background: true, force: true });
+      } else trigger();
     };
-    window.addEventListener("homepage:changed", onHomepageChanged);
-    document.addEventListener("visibilitychange", update);
+    window.addEventListener("homepage:changed", onChanged);
     return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", update);
-      window.removeEventListener("online", update);
-      window.removeEventListener("homepage:changed", onHomepageChanged);
-      document.removeEventListener("visibilitychange", update);
+      active = false; clearInterval(timer); revisionAbortRef.current?.abort();
+      stopHealth(); stopRevision();
+      window.removeEventListener("homepage:changed", onChanged);
     };
-  }, [authenticated, view]);
+  }, [authenticated]);
 
   const offlineCount = useMemo(
     () => data.resources.filter((resource) => resource.purpose !== "bookmark" && statusFor(resource) === "offline").length,
@@ -580,17 +729,31 @@ export function App() {
   }, []);
 
   async function logout() {
+    if (!confirmDiscard()) return;
     try {
       await apiSend("/api/auth/logout", "POST");
-      clearHomepageCache();
-      settingsRevisionRef.current = undefined;
+      clearPrivateData();
       setAuthenticated(false);
       setSessionMessage("You have been signed out on all browsers.");
-      setData(emptyAppData);
-      dataReadyRef.current = false;
-      setDataReady(false);
     } catch (logoutError) {
-      setError(logoutError instanceof Error ? logoutError.message : "Logout failed");
+      setActionError(logoutError instanceof Error ? logoutError.message : "Logout failed");
+    }
+  }
+
+  async function changeService(path: string, method: "PATCH" | "POST", body: object) {
+    const generation = sessionGenerationRef.current;
+    const { previousRevision, revision } = await apiSend<{ previousRevision?: number; revision?: number }>(
+      path, method, body, { Prefer: "return=minimal" }
+    );
+    if (generation !== sessionGenerationRef.current || !authenticatedRef.current) return;
+    if (previousRevision !== undefined && revision !== undefined && Number.isSafeInteger(revision) && revision > previousRevision &&
+        previousRevision === getHomepageRevision() && previousRevision === settingsRevisionRef.current) {
+      advanceHomepageRevision(previousRevision, revision);
+      advanceSettingsRevision(previousRevision, revision);
+      await afterWrite();
+    } else {
+      // Older servers, bookmark reorders and concurrent changes need fresh snapshots.
+      await afterServiceWrite();
     }
   }
 
@@ -616,59 +779,77 @@ export function App() {
     }
 
     try {
-      await apiSend(`/api/resources/${id}`, "PATCH", body);
-      await loadData();
+      await changeService(`/api/resources/${id}`, "PATCH", body);
     } catch (patchError) {
-      await loadData();
-      setError(patchError instanceof Error ? patchError.message : "Service update failed");
+      await loadData({ force: true });
+      setActionError(patchError instanceof Error ? patchError.message : "Service update failed");
     }
   }
 
   async function patchGroup(id: string, body: Record<string, unknown>) {
     try {
-      await apiSend(`/api/groups/${id}`, "PATCH", body);
-      await loadData();
+      await changeService(`/api/groups/${id}`, "PATCH", body);
     } catch (patchError) {
-      setError(patchError instanceof Error ? patchError.message : "Group update failed");
+      setActionError(patchError instanceof Error ? patchError.message : "Group update failed");
     }
   }
 
   async function reorderResources(orderedIds: string[]) {
     setData((current) => applyLocalOrder(current, orderedIds));
     try {
-      await apiSend("/api/resources/reorder", "POST", { ids: orderedIds });
-      await loadData();
+      await changeService("/api/resources/reorder", "POST", { ids: orderedIds });
     } catch (reorderError) {
-      await loadData();
-      setError(reorderError instanceof Error ? reorderError.message : "Reorder failed");
+      await loadData({ force: true });
+      setActionError(reorderError instanceof Error ? reorderError.message : "Reorder failed");
     }
   }
 
   async function patchSystemSettings(next: Partial<SystemSettingsDto>) {
+    settingsRequestRef.current?.controller.abort(); settingsRequestRef.current = null;
+    const generation = sessionGenerationRef.current;
+    const previousRevision = settingsRevisionRef.current;
     const saved = await apiSend<SystemSettingsDto>("/api/settings", "PATCH", {
       ...next, revision: settingsRevisionRef.current ?? systemSettings.revision,
     });
+    if (generation !== sessionGenerationRef.current) return;
     settingsRevisionRef.current = saved.revision;
-    setSystemSettings(saved);
+    advanceHomepageRevision(previousRevision, saved.revision);
+    setSystemSettings(saved); setSettingsError(null); setSettingsUpdatedAt(new Date().toISOString());
   }
 
+  function navigate(target: AppView, section: SettingsSection = "homepage") {
+    if (view === "settings" && (target !== view || section !== settingsSection) && !confirmDiscard("settings")) return false;
+    if (view === "dashboard" && target !== view && !confirmDiscard("prompt")) return false;
+    if (target === "settings") setSettingsSection(section);
+    setHostRequested(false);
+    setView(target);
+    return true;
+  }
   function openServicesForCreate() {
+    if (view === "settings" && settingsSection === "services" && !confirmDiscard("settings")) return;
+    if (!navigate("settings", "services")) return;
     setOpenAddServiceForm(true);
     setAddServiceTemplateId(null);
-    openSettings("services");
   }
   function openServicesForTemplate(templateId: string) {
+    if (!navigate("settings", "services")) return;
     setOpenAddServiceForm(false);
     setAddServiceTemplateId(templateId);
-    openSettings("services");
   }
   function openSettings(section: SettingsSection = "integrations") {
-    setSettingsSection(section);
-    setView("settings");
+    navigate("settings", section);
   }
   function openServicesForEdit(resource: DashboardResource) {
-    setEditServiceId(resource.id);
-    openSettings("services");
+    if (navigate("settings", "services")) setEditServiceId(resource.id);
+  }
+  function afterWrite() { return loadData({ force: true }); }
+  async function afterServiceWrite() {
+    if (!authenticatedRef.current) return;
+    // A concurrent device may also have written to the shared revision. Only
+    // fresh snapshots can advance both editors without masking that change.
+    settingsRequestRef.current?.controller.abort();
+    settingsRequestRef.current = null;
+    await Promise.all([refreshAfterServiceWrite(), loadSystemSettings({ preserveDraft: true }), afterWrite()]);
   }
 
   async function runResourceHealthCheck(resource: DashboardResource) {
@@ -677,27 +858,27 @@ export function App() {
     }
 
     await apiSend(`/api/resources/${resource.id}/run`, "POST");
-    await loadData();
+    await afterWrite();
   }
 
-  function openResource(resource: DashboardResource) {
+  function openResource(resource: Pick<DashboardResource, "name" | "url">) {
     if (!resource.url) return;
     try {
       const target = new URL(resource.url, window.location.origin);
       if (target.protocol !== "http:" && target.protocol !== "https:") throw new Error("Unsafe service URL");
       window.open(target.toString(), "_blank", "noopener,noreferrer");
     } catch {
-      setError(`The URL for ${resource.name} is not a safe HTTP/HTTPS address.`);
+      setActionError(`The URL for ${resource.name} is not a safe HTTP/HTTPS address.`);
     }
   }
 
   const paletteCommands: PaletteCommand[] = [
-    { id: "nav-dashboard", label: "Go to Dashboard", run: () => setView("dashboard") },
-    { id: "nav-services", label: "Go to Services", run: () => setView("services") },
-    { id: "nav-notes", label: "Go to Notes", run: () => setView("notes") },
-    { id: "nav-admin", label: "Go to Settings", run: () => setView("settings") },
+    { id: "nav-dashboard", label: "Go to Dashboard", run: () => navigate("dashboard") },
+    { id: "nav-services", label: "Go to Services", run: () => navigate("services") },
+    { id: "nav-notes", label: "Go to Notes", run: () => navigate("notes") },
+    { id: "nav-admin", label: "Go to Settings", run: () => navigate("settings") },
     { id: "add-service", label: "Add a service", run: openServicesForCreate },
-    { id: "add-host-monitor", label: "Add a host monitor", run: openSettings },
+    { id: "add-host-monitor", label: "Add a host monitor", run: () => { if (navigate("settings", "integrations")) setHostRequested(true); } },
     { id: "refresh", label: "Refresh data", hint: "R", run: () => void loadData() },
     {
       id: "theme",
@@ -706,29 +887,13 @@ export function App() {
     },
   ];
 
-  if ((authenticated === null || setupStatus === null) && bootstrapError) {
-    return (
-      <main className="loading-screen bootstrap-error-screen">
-        <div className="login-panel">
-          <h1>Dashboard unavailable</h1>
-          <p className="form-error">{bootstrapError}</p>
-          <button
-            className="primary-button"
-            type="button"
-            onClick={() => {
-              setBootstrapError(null);
-              void checkAuth().catch((failure) => setBootstrapError(failure instanceof Error ? failure.message : "Retry failed"));
-            }}
-          >
-            Retry
-          </button>
-        </div>
-      </main>
-    );
-  }
-
+  if (keepEarlySearch) return null;
   if (authenticated === null || setupStatus === null) {
-    return <div className="loading-screen">Loading</div>;
+    return <main className={`browser-home loading-screen startup-home sidebar-${sidebarMode}`}>
+      <h1>Homelab Dashboard</h1>
+      {mode === "launchpad" && <GoogleSearch startup={startupInput} />}
+      {bootstrapError ? <OfflineDashboard retry={startDashboard} message={bootstrapError} /> : <p role="status">Loading</p>}
+    </main>;
   }
 
   if (setupStatus.needsAccount) {
@@ -746,7 +911,7 @@ export function App() {
   if (!authenticated) {
     return <LoginView message={sessionMessage} onLogin={() => {
       setSessionMessage(null);
-      void checkAuth();
+      return startDashboard();
     }} />;
   }
 
@@ -762,22 +927,15 @@ export function App() {
     );
   }
 
-  if (!dataReady && loading) {
-    return <div className="loading-screen"><InlineSpinner size={18} /> Loading dashboard</div>;
-  }
 
   return (
-    <TimesheetDraftProvider value={timesheetDrafts}><div className={`app-shell pro-shell bookmark-shell sidebar-${sidebarMode}`}>
+    <DeviceContext.Provider value={cache.session}>
+    <StartupSearch.Provider value={searchDraft}>
+    <NoteDraftProvider><TimesheetDraftProvider value={timesheetDrafts}><div className={`app-shell pro-shell bookmark-shell sidebar-${sidebarMode}`}>
       <AppSidebar
         navItems={navItems}
         view={view}
-        onNavigate={(target) => {
-          setView(target);
-          if (target === "settings") setSettingsSection("homepage");
-          if (target !== "services") {
-            setOpenAddServiceForm(false);
-          }
-        }}
+        onNavigate={target => navigate(target)}
         sidebarMode={sidebarMode}
         onCycleSidebar={cycleSidebar}
         theme={theme}
@@ -789,15 +947,44 @@ export function App() {
 
       <div className="content-shell">
         <div className="app-build-bar">
-          <span>Homelab Dashboard</span>
+          {!settingsUpdatedAt && !settingsError ? <span className="loading-strip" role="status">Loading settings…</span>
+            : refreshing ? <span className="loading-strip" role="status"><InlineSpinner size={12} /> Refreshing</span>
+            : <span>Homelab Dashboard</span>}
           <BuildBadge showBuild />
         </div>
-        <div className="workspace-scroll">
-          {error ? <div className="app-error">{error}</div> : null}
-          {refreshing ? <div className="loading-strip" role="status"><InlineSpinner size={12} /> Refreshing</div> : null}
+        <div className="workspace-scroll" ref={scroll}>
+          {actionError && <div className="app-error" role="alert">{actionError} <button onClick={() => setActionError(null)}>Dismiss</button></div>}
+          {revisionError && <div className="hp-notice" role="status">Could not check for saved changes. <button onClick={() => window.dispatchEvent(new Event("homepage:changed"))}>Check again</button></div>}
+          {cache.warning && <div role="status" className="hp-notice">{cache.warning}</div>}
+          {storageUnavailable && <div role="status" className="hp-notice">Browser storage is unavailable. Display preferences apply to this tab only.</div>}
+          {error ? <div className="app-error" role="status">{error}{updatedAt ? ` Last loaded ${new Date(updatedAt).toLocaleTimeString()}.` : ""} <button onClick={() => void loadData()}>Retry</button></div> : null}
+          {settingsError && <div className="app-error" role="status">{settingsError}{settingsUpdatedAt ? ` Last loaded ${new Date(settingsUpdatedAt).toLocaleTimeString()}.` : ""} <button onClick={() => { if (confirmDiscard("settings")) void loadSystemSettings(); }}>Retry settings</button></div>}
+          {refreshStale && !error && <div className="hp-notice" role="status">Background refresh failed. Showing cached data{updatedAt ? ` from ${new Date(updatedAt).toLocaleTimeString()}` : ""}.</div>}
 
-          {view === "dashboard" ? (
-            <DashboardConsole
+          {view === "dashboard" && (mode === "launchpad" ? <HomeDashboard
+              data={data}
+              cachePreview={cache.preview}
+              deviceFavorites={deviceFavorites.favorites}
+              servicesFailed={Boolean(error && !dataReady)}
+              settingsStatus={settingsUpdatedAt ? "ready" : settingsError ? "unavailable" : "loading"}
+              onBrowseServices={() => navigate("services")}
+              inspectId={inspectId}
+              onInspected={() => setInspectId(null)}
+              username={username}
+              systemSettings={systemSettings}
+              onRefresh={loadData}
+              onPatchResource={patchResource}
+              onRunCheck={runResourceHealthCheck}
+              onPatchGroup={patchGroup}
+              onOpenServices={openServicesForCreate}
+              onAddServiceTemplate={openServicesForTemplate}
+              onOpenSettings={openSettings}
+              onEditService={openServicesForEdit}
+              onReorder={reorderResources}
+              ready={dataReady}
+              mode={mode}
+              onModeChange={setMode}
+            /> : loadedKind === "full" ? <LazyView fallback={<section className="hp-card"><p role="status">Loading operations view…</p><DashboardModeSwitch mode={mode} onChange={setMode} /></section>}><DashboardConsole
               data={data}
               username={username}
               systemSettings={systemSettings}
@@ -810,17 +997,31 @@ export function App() {
               onOpenSettings={openSettings}
               onEditService={openServicesForEdit}
               onReorder={reorderResources}
-            />
-          ) : null}
+              ready={dataReady}
+              mode={mode}
+              onModeChange={setMode}
+            /></LazyView> : <section className="hp-card">{!error && <p role="status">Loading operations…</p>}<DashboardModeSwitch mode={mode} onChange={setMode} /></section>)}
 
-          {view === "services" && <ServiceLauncher data={data} onManage={() => openSettings("services")} />}
+          {view === "services" && (dataReady ? <ServiceLauncher data={data} onManage={() => openSettings("services")} /> : !error && <p role="status">Loading services…</p>)}
           {view === "notes" && <NotesPage />}
-          {view === "settings" && <SettingsHub section={settingsSection} onSection={setSettingsSection}
-            onRestored={async () => { await Promise.all([loadData(), loadSystemSettings()]); }}
+          {view === "settings" && <LazyView><SettingsHub section={settingsSection} onSection={section => navigate("settings", section)}
+            cache={cache} refreshCache={() => {
+              const home = getHomepageRevision();
+              const settings = settingsRevisionRef.current;
+              const revision = Math.max(cache.requiredRevision(), home ?? -1, settings ?? -1);
+              if (home === undefined || home < revision) void refreshHomepage();
+              if (settings === undefined || settings < revision) void loadSystemSettings({ preserveDraft: true });
+              void loadData({ force: true });
+            }}
+            deviceFavoritesEnabled={deviceFavorites.enabled} onDeviceFavoritesChange={deviceFavorites.setEnabled}
+            onRestored={async () => {
+              settingsRequestRef.current?.controller.abort(); settingsRequestRef.current = null;
+              await Promise.all([afterWrite(), loadSystemSettings()]);
+            }}
             services={
-            <ServicesView
+            dataReady ? <ServicesView
               data={data}
-              onRefresh={loadData}
+              onRefresh={afterServiceWrite}
               autoPingIntervalSeconds={systemSettings.autoPingIntervalSeconds}
               openAddServiceForm={openAddServiceForm}
               onOpenAddServiceFormHandled={() => setOpenAddServiceForm(false)}
@@ -828,16 +1029,18 @@ export function App() {
               onAddServiceTemplateHandled={() => setAddServiceTemplateId(null)}
               editServiceId={editServiceId}
               onEditServiceHandled={() => setEditServiceId(null)}
-            />} system={
-            <SettingsView
+            /> : !error && <p role="status">Loading services…</p>} system={
+            settingsRevisionRef.current !== undefined ? <SettingsView
               username={username}
               authSource={authSource}
               resources={data.resources}
-              onRefresh={loadData}
+              onRefresh={afterWrite}
+              hostRequested={hostRequested}
+              onHostHandled={() => setHostRequested(false)}
               systemSettings={systemSettings}
               onSaveSettings={patchSystemSettings}
               onReloadSettings={loadSystemSettings}
-            />} />}
+            /> : !settingsError && <p role="status">Loading settings…</p>} /></LazyView>}
         </div>
       </div>
 
@@ -845,12 +1048,13 @@ export function App() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         resources={data.resources}
+        serviceStatus={dataReady ? "ready" : error ? "unavailable" : "loading"}
         commands={paletteCommands}
         onLaunch={(resource) => {
           if (resource.url) {
             openResource(resource);
-          } else {
-            setView("dashboard");
+          } else if (navigate("dashboard")) {
+            setMode("launchpad"); setInspectId(resource.id);
           }
         }}
       />
@@ -893,6 +1097,9 @@ export function App() {
             </form>
         </ModalSurface>
       ) : null}
-    </div></TimesheetDraftProvider>
+      <ReloadProtection />
+    </div></TimesheetDraftProvider></NoteDraftProvider>
+    </StartupSearch.Provider>
+    </DeviceContext.Provider>
   );
 }

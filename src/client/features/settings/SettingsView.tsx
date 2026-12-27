@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from "../../lib/unsavedChanges";
 import { Activity, CalendarDays, Clipboard, CloudSun, Cpu, ExternalLink, Film, Gauge, Github, HardDrive, Inbox, ListTodo, MapPin, PanelsTopLeft, Play, Plus, RefreshCw, Save, Search, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader } from "../../components/Primitives";
@@ -109,7 +110,9 @@ export function SettingsView({
   onRefresh,
   systemSettings,
   onSaveSettings,
-  onReloadSettings
+  onReloadSettings,
+  hostRequested,
+  onHostHandled
 }: {
   username: string;
   authSource: "env" | "database";
@@ -118,6 +121,8 @@ export function SettingsView({
   systemSettings: SystemSettingsDto;
   onSaveSettings: (next: Partial<SystemSettingsDto>) => Promise<void>;
   onReloadSettings: () => Promise<void>;
+  hostRequested: boolean;
+  onHostHandled: () => void;
 }) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -146,23 +151,72 @@ export function SettingsView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  useUnsavedChanges("System and integration settings", Boolean(currentPassword || newPassword || confirmPassword
+    || autoPingIntervalSeconds !== String(systemSettings.autoPingIntervalSeconds)
+    || JSON.stringify(utilitySettings) !== JSON.stringify(systemSettings.dashboardUtilities)
+    || JSON.stringify(homeSettings) !== JSON.stringify(systemSettings.dashboardHome)
+    || JSON.stringify(hostForm) !== JSON.stringify(emptyHostMonitorForm)
+    || JSON.stringify(widgetForm) !== JSON.stringify(emptyApiWidgetForm)
+    || weatherQuery || releaseRepositoryInput), "settings.system");
   const keepSettingsDraft = useRef(false);
+  // A homepage save may advance only the shared revision while this editor is open.
   useEffect(() => {
     if (keepSettingsDraft.current) { keepSettingsDraft.current = false; return; }
     setAutoPingIntervalSeconds(systemSettings.autoPingIntervalSeconds.toString());
     setUtilitySettings(systemSettings.dashboardUtilities);
     setHomeSettings(systemSettings.dashboardHome);
-  }, [systemSettings]);
+  }, [systemSettings.autoPingIntervalSeconds, systemSettings.dashboardUtilities, systemSettings.dashboardHome]);
 
   const releaseSuggestions = useMemo(
     () => suggestedReleaseRepositories(resources, utilitySettings.releases.repositories),
     [resources, utilitySettings.releases.repositories]
   );
 
+  const [category, setCategory] = useState(hostRequested ? "connections" : "daily");
+  const [visitedSiem, setVisitedSiem] = useState(false);
+  const hostName = useRef<HTMLInputElement>(null);
+  const dailyContext = useRef<HTMLElement>(null);
+  const [dailyVisible, setDailyVisible] = useState(false);
+  const [loadErrors, setLoadErrors] = useState<Record<string, string>>({});
+  const loaded = useRef(new Set<string>());
   useEffect(() => {
-    void Promise.all([loadHostMonitors(), loadIntegrations(), loadApiWidgets(), loadRuntime()])
-      .catch((loadError) => setActionError(loadError instanceof Error ? loadError.message : "Admin data failed to load"));
-  }, []);
+    if (!hostRequested) return;
+    if (category !== "connections") { setCategory("connections"); return; }
+    hostName.current?.focus();
+    onHostHandled();
+  }, [hostRequested, category, onHostHandled]);
+  useEffect(() => {
+    if (category !== "daily" || dailyVisible || !dailyContext.current) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setDailyVisible(true);
+    }, { rootMargin: "160px" });
+    observer.observe(dailyContext.current);
+    return () => observer.disconnect();
+  }, [category, dailyVisible]);
+  const needsSources = category === "connections" || (category === "daily" && dailyVisible);
+  const needsRuntime = needsSources || category === "system";
+  function loadCategory() {
+    function once(name: string, read: () => Promise<void>) {
+      if (loaded.current.has(name)) return;
+      loaded.current.add(name);
+      setLoadErrors(previous => ({ ...previous, [name]: "" }));
+      void read().catch(error => {
+        loaded.current.delete(name);
+        setLoadErrors(previous => ({ ...previous, [name]: error instanceof Error ? error.message : "Load failed" }));
+      });
+    }
+    if (needsRuntime) once("Runtime", loadRuntime);
+    if (needsSources) {
+      once("Integrations", loadIntegrations);
+      once("Widgets", async () => setApiWidgets(await apiGet<ApiWidgetDto[]>("/api/api-widgets")));
+    }
+    if (category === "connections") {
+      once("Host metrics", loadHostMonitors);
+      once("Widget templates", async () => setApiWidgetTemplates(await apiGet<ApiWidgetTemplateDto[]>("/api/api-widget-templates")));
+      once("Widget suggestions", async () => setApiWidgetSuggestions(await apiGet<ApiWidgetSuggestionDto[]>("/api/api-widget-suggestions")));
+    }
+  }
+  useEffect(loadCategory, [category, dailyVisible]);
 
   async function loadHostMonitors() {
     const monitors = await apiGet<HostMonitorDto[]>("/api/metrics/hosts");
@@ -593,7 +647,10 @@ export function SettingsView({
     );
   }
 
-  const [category, setCategory] = useState("daily");
+  function loadIssue(name: string) {
+    const message = loadErrors[name];
+    return message ? <p role="alert">{name} — {message} <button type="button" onClick={loadCategory}>Retry</button></p> : null;
+  }
   const trueNasSource = integrations.find((source) => source.provider === "truenas") ?? null;
   const opnsenseSources = integrations.filter((source) => source.provider === "opnsense");
 
@@ -613,11 +670,12 @@ export function SettingsView({
       <nav className="system-sections" aria-label="System settings sections">
         {([
           ["daily", "Daily tools"], ["connections", "Connections"], ["siem", "Security events"], ["system", "Account & runtime"],
-        ] as const).map(([id, label]) => <button key={id} aria-pressed={category === id} className={category === id ? "active" : ""} onClick={() => setCategory(id)}>{label}</button>)}
+        ] as const).map(([id, label]) => <button key={id} aria-pressed={category === id} className={category === id ? "active" : ""} onClick={() => { if (id === "siem") setVisitedSiem(true); setCategory(id); }}>{label}</button>)}
       </nav>
+      {category === "system" && loadIssue("Runtime")}
       <section className="settings-grid">
         <section className="table-panel settings-wide-panel" hidden={category !== "siem"}>
-          {category === "siem" ? <SiemSettings /> : null}
+          {visitedSiem ? <SiemSettings /> : null}
         </section>
         <section className="table-panel settings-wide-panel" hidden={category !== "daily"}>
           <h3><CloudSun size={16} /> Launchpad utilities</h3>
@@ -630,7 +688,7 @@ export function SettingsView({
               <div className="section-heading compact-section-heading">
                 <span>
                   <strong><Search size={15} /> Web search</strong>
-                  <small>Used only when you choose the web fallback from Launchpad search.</small>
+                  <small>Home keeps Google on Enter. Choosing another engine adds a separate search button.</small>
                 </span>
               </div>
               <label>
@@ -831,8 +889,9 @@ export function SettingsView({
           </form>
         </section>
 
-        <section className="table-panel settings-wide-panel" hidden={category !== "daily"}>
+        <section ref={dailyContext} className="table-panel settings-wide-panel" hidden={category !== "daily"}>
           <h3><CalendarDays size={16} /> Personal context</h3>
+          {loadIssue("Runtime")}{loadIssue("Widgets")}{loadIssue("Integrations")}
           <p className="muted-copy">
             Connect your calendar and Todoist to see your day in one place. Access is read-only; connection credentials stay on the server.
           </p>
@@ -851,10 +910,11 @@ export function SettingsView({
                 <input type="checkbox" checked={homeSettings.mailEnabled} onChange={(event) => setHomeSettings((current) => ({ ...current, mailEnabled: event.target.checked }))} />
               </label>
             </div>
+            {!runtime ? <p role="status">{loadErrors.Runtime ? "Provider status unavailable" : "Loading provider status…"}</p> :
             <div className="provider-readiness-grid" aria-label="Personal context provider readiness">
               <span><small>Google</small><strong>{runtime?.integrations.personalContext.googleConfigured ? "ready" : "missing env"}</strong></span>
               <span><small>Todoist</small><strong>{runtime?.integrations.personalContext.todoistConfigured ? "ready" : "missing env"}</strong></span>
-            </div>
+            </div>}
             <p className="muted-copy">Google needs client ID, client secret, refresh token, and calendar IDs. Todoist needs a personal API token.</p>
 
             <div className="section-heading compact-section-heading home-settings-subheading">
@@ -889,13 +949,13 @@ export function SettingsView({
               <label>TMDB language<input value={homeSettings.mediaLanguage} onChange={(event) => setHomeSettings((current) => ({ ...current, mediaLanguage: event.target.value }))} /></label>
               <label>Items per tab<input type="number" min={1} max={12} value={homeSettings.mediaLimit} onChange={(event) => setHomeSettings((current) => ({ ...current, mediaLimit: Number(event.target.value) }))} /></label>
             </div>
-            <div className="provider-readiness-grid" aria-label="Media provider readiness">
+            {runtime && <div className="provider-readiness-grid" aria-label="Media provider readiness">
               <span><small>TMDB</small><strong>{runtime?.integrations.personalContext.tmdbConfigured ? "ready" : "missing env"}</strong></span>
               <span><small>TrueNAS</small><strong>{runtime?.integrations.truenas.configured ? "ready" : "missing env"}</strong></span>
               <span><small>Storage status</small><strong>{trueNasSource?.status ?? (runtime?.integrations.truenas.configured ? "waiting" : "disabled")}</strong></span>
               <span><small>Pool</small><strong>{runtime?.integrations.truenas.poolName ?? "not set"}</strong></span>
               <span><small>Dataset</small><strong>{runtime?.integrations.truenas.datasetName ?? "pool total"}</strong></span>
-            </div>
+            </div>}
             {trueNasSource?.latestError ? <p className="form-error" role="status">TrueNAS: {trueNasSource.latestError}</p> : null}
             <div className="form-actions"><button className="primary-button" type="submit" disabled={submitting}><Save size={15} /> Save daily cockpit</button></div>
           </form>
@@ -903,6 +963,7 @@ export function SettingsView({
 
         <section className="table-panel settings-wide-panel" hidden={category !== "connections"}>
           <h3><Cpu size={16} /> Host metrics</h3>
+          {loadIssue("Host metrics")}
           <p className="muted-copy">
             Add Glances web endpoints from trusted LAN/VPN hosts. v1 does not store Glances credentials.
           </p>
@@ -911,6 +972,7 @@ export function SettingsView({
             <label>
               Name
               <input
+                ref={hostName}
                 value={hostForm.name}
                 onChange={(event) => setHostForm((current) => ({ ...current, name: event.target.value }))}
                 placeholder="NAS, Docker Host, Proxmox"
@@ -999,6 +1061,7 @@ export function SettingsView({
           <p className="muted-copy">
             Read-only API polling is configured with environment variables. API keys are never stored in SQLite.
           </p>
+          {loadIssue("Runtime")}{loadIssue("Integrations")}
           <div className="key-value-grid runtime-key-grid integration-config-grid">
             <span><span>Enabled</span><strong>{runtime?.integrations.opnsense.enabled ? "yes" : "no"}</strong></span>
             <span><span>Configured</span><strong>{runtime?.integrations.opnsense.configured ? "ready" : "missing env"}</strong></span>
@@ -1070,6 +1133,7 @@ export function SettingsView({
         </section>
 
         <section className="table-panel settings-wide-panel" hidden={category !== "connections"}>
+          {loadIssue("Widgets")}{loadIssue("Widget templates")}{loadIssue("Widget suggestions")}
           <h3><PanelsTopLeft size={16} /> API widgets</h3>
           {apiWidgetSuggestions.length > 0 ? (
             <div className="host-monitor-list api-widget-suggestion-list">
@@ -1326,7 +1390,7 @@ export function SettingsView({
             <button className="icon-text-button" type="button" onClick={() => void onRefresh()}>
               <RefreshCw size={16} /> Sync all data
             </button>
-            {runtime?.security.publicStatusMode !== "disabled" ? (
+            {runtime && runtime.security.publicStatusMode !== "disabled" ? (
               <button
                 className="icon-text-button"
                 type="button"

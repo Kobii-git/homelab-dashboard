@@ -60,6 +60,8 @@ export function ModalSurface({
     appRoot?.setAttribute("aria-hidden", "true");
 
     const focusTimer = window.setTimeout(() => {
+      // A fast click, Tab or autofocus may already have selected a field.
+      if (modalStack.at(-1) !== panel || panel.contains(document.activeElement)) return;
       const requested = initialFocusRef?.current;
       const first = panelRef.current?.querySelector<HTMLElement>(FOCUSABLE);
       (requested ?? first ?? panelRef.current)?.focus();

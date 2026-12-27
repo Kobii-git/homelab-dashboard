@@ -44,7 +44,7 @@ export type DashboardMode = "launchpad" | "operations";
 
 export const DASHBOARD_MODE_KEY = "homelab-dashboard-mode";
 
-const searchProviders: Record<DashboardUtilitiesConfigDto["searchEngine"], { label: string; url: string }> = {
+export const searchProviders: Record<DashboardUtilitiesConfigDto["searchEngine"], { label: string; url: string }> = {
   duckduckgo: { label: "DuckDuckGo", url: "https://duckduckgo.com/?q=" },
   google: { label: "Google", url: "https://www.google.com/search?q=" },
   brave: { label: "Brave", url: "https://search.brave.com/search?q=" },

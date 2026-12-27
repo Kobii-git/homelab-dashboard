@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useUnsavedChanges } from "../../lib/unsavedChanges";
+import { createContext, useContext, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type { TimesheetDraft } from "../../../shared/timesheet";
 
 const DraftContext = createContext<{
@@ -9,12 +10,7 @@ const DraftContext = createContext<{
 // Keep unsaved edits across in-app navigation, without writing private drafts to browser storage.
 export function useTimesheetDraftState() {
   const [draft, setDraft] = useState<TimesheetDraft | null>(null);
-  useEffect(() => {
-    if (!draft) return;
-    const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
-    window.addEventListener("beforeunload", protect);
-    return () => window.removeEventListener("beforeunload", protect);
-  }, [draft]);
+  useUnsavedChanges("Timesheet", Boolean(draft));
   return { draft, setDraft };
 }
 

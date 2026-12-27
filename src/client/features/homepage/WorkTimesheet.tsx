@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, Copy } from "lucide-react";
 import { emptyTimesheetDays, localWeekStart, mergeTimesheetDays, shiftDate, weekdays, type TimesheetDays } from "../../../shared/timesheet";
 import { ApiResponseError } from "../../lib/api";
-import { CopyPreview } from "./BookmarkManager";
+import { CopyPreview } from "../../components/CopyPreview";
 import { useTimesheetDraft } from "./TimesheetDrafts";
 import type { HomepageController } from "./useHomepage";
 
@@ -48,7 +48,6 @@ export function WorkTimesheet({ home, now }: { home: HomepageController; now: Da
       setNotice("All changes saved");
     } catch (failure) {
       if (failure instanceof ApiResponseError && failure.status === 409) {
-        await home.refresh();
         setError("Saved data changed. Your edits are preserved; review them and retry saving.");
       } else {
         setError(failure instanceof ApiResponseError && failure.status === 400 ? failure.message : "Could not save your week. Your edits are kept while this app stays open. Retry when connected.");
@@ -118,7 +117,10 @@ export function WorkTimesheet({ home, now }: { home: HomepageController; now: Da
         {current && <button disabled={home.busy || Boolean(conflicts.length)} onClick={() => void save()}>{error ? "Retry save" : "Save now"}</button>}
         {Boolean(conflicts.length) && <button disabled={home.busy} onClick={() => { setDraft({ weekStart: week, base: saved, days }); setError(""); }}>Keep my edits</button>}
         {current && <button disabled={home.busy} onClick={() => { if (window.confirm("Discard unsaved timesheet edits and use the saved week?")) { setDraft(null); setError(""); setNotice("Saved week restored"); } }}>Discard edits</button>}
-        <button disabled={!days.some(text => text.trim())} onClick={() => setCopy(`Week of ${dateLabel(week, true)}${current ? " (unsaved edits included)" : ""}\n\n${weekdays.map((day, index) => `${day} · ${dateLabel(shiftDate(week, index))}\n${days[index].trim() || "—"}`).join("\n\n")}`)}><Copy size={15} aria-hidden="true" /> Copy week</button>
+        <button disabled={!days.some(text => text.trim())} onClick={event => {
+          event.currentTarget.focus();
+          setCopy(`Week of ${dateLabel(week, true)}${current ? " (unsaved edits included)" : ""}\n\n${weekdays.map((day, index) => `${day} · ${dateLabel(shiftDate(week, index))}\n${days[index].trim() || "—"}`).join("\n\n")}`);
+        }}><Copy size={15} aria-hidden="true" /> Copy week</button>
       </div>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}

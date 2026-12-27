@@ -1,3 +1,4 @@
+import { preferences } from "./preferences";
 import { useEffect, useState } from "react";
 
 export type ThemeMode = "dark" | "light";
@@ -7,12 +8,12 @@ const THEME_KEY = "homelab-theme";
 const SIDEBAR_KEY = "homelab-sidebar";
 
 function readTheme(): ThemeMode {
-  const stored = localStorage.getItem(THEME_KEY);
+  const stored = preferences.getItem(THEME_KEY);
   return stored === "light" ? "light" : "dark";
 }
 
 function readSidebar(): SidebarMode {
-  const stored = localStorage.getItem(SIDEBAR_KEY);
+  const stored = preferences.getItem(SIDEBAR_KEY);
   if (stored === "compact" || stored === "hidden") return stored;
   return "full";
 }
@@ -23,11 +24,11 @@ export function useAppChrome() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem(THEME_KEY, theme);
+    preferences.setItem(THEME_KEY, theme);
   }, [theme]);
 
   useEffect(() => {
-    localStorage.setItem(SIDEBAR_KEY, sidebarMode);
+    preferences.setItem(SIDEBAR_KEY, sidebarMode);
   }, [sidebarMode]);
 
   function toggleTheme() {

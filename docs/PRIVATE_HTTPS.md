@@ -1,8 +1,21 @@
 # Trusted HTTPS on LAN and VPN
 
+For an existing Docker installation with OPNsense, see
+[WireGuard and private HTTPS](OPNSENSE_WIREGUARD.md). This path can use a host-level
+Caddy service with a private CA and does not require a public domain for the dashboard.
+
 The optional standalone deployment in `deploy/private-https/compose.yaml` supplies Caddy with a
 Cloudflare DNS module. It does not publish the app or require inbound internet access. It is an
 alternative to the existing root Compose deployment, not an override to combine with it.
+
+## Keep an existing installation
+
+If a reverse proxy already serves your LAN, keep the dashboard's current Compose project and data
+volume. Add the private hostname and trusted certificate to that proxy. Follow
+[Secure Deployment](SECURE_DEPLOYMENT.md) to set the exact HTTPS `APP_ORIGIN`, pass the original
+`Host` and `X-Forwarded-Proto: https`, and trust the proxy's exact source address. Switch off direct
+HTTP after the HTTPS endpoint works. For the standalone Caddy option below, plan the volume
+migration and verify the database backup before switching projects.
 
 ## Prepare
 
@@ -27,6 +40,11 @@ The app has no published port. Firewall TCP 443 to the intended LAN/VPN clients.
 listener: use the explicit `https://` address when configuring browsers. Outgoing HTTPS and DNS
 are needed for certificate issuance/renewal, Cloudflare validation, and enabled integrations.
 
+For remote access, use the existing VPN if one is available. A split-tunnel client needs routes to
+the HTTPS endpoint and private DNS resolver. If OPNsense provides WireGuard, allow client access
+to those destinations on the WireGuard interface. Expose only the VPN listener on WAN.
+[OPNsense WireGuard guide](https://docs.opnsense.org/manual/how-tos/wireguard-client.html)
+
 ## Validate before deploying
 
 These commands are operator actions; they have not been run against a real deployment:
@@ -45,6 +63,9 @@ After separately authorizing deployment, verify certificate trust, the expected 
 logout, and a harmless settings change from both LAN and VPN. With VPN disconnected on an external
 network, the private hostname/application must not be reachable. Inspect router and firewall rules
 rather than assuming private DNS alone prevents exposure.
+
+Update your browser's startup URL once these checks pass. If you switch from a direct IP address
+to a private hostname, sign in again. Browser-local preferences apply separately to the HTTPS origin.
 
 ## Renewal and recovery
 
@@ -67,3 +88,7 @@ Sources: [Caddy TLS](https://caddyserver.com/docs/caddyfile/directives/tls),
 [Cloudflare module permissions](https://github.com/caddy-dns/cloudflare),
 [DNS validation](https://letsencrypt.org/docs/challenge-types/),
 [certificate transparency](https://letsencrypt.org/docs/ct-logs/).
+
+## Response compression
+
+The supplied Caddy configuration negotiates zstd/gzip for built assets and allowlisted read-only JSON GET endpoints. Authentication, mutation responses, and configuration downloads are excluded. The app also serves build-time Brotli/gzip JS/CSS variants directly, with uncompressed fallback and `Vary: Accept-Encoding`. Compression does not change authentication, response bounds, TLS requirements, or private-data cache policy.

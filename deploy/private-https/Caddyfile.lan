@@ -1,0 +1,19 @@
+{
+	auto_https disable_redirects
+	skip_install_trust
+	servers {
+		protocols h1 h2
+	}
+}
+
+# Dedicated Caddy service on the Docker host. Default to loopback until configured.
+https://start.home.arpa {
+	bind {$LAN_BIND_IP:127.0.0.1}
+	tls internal
+	@compressible {
+		method GET
+		path /assets/*.js /assets/*.css /api/dashboard /api/dashboard/summary /api/homepage /api/settings /api/config/revision /api/home/summary /api/utilities/summary
+	}
+	encode @compressible zstd gzip
+	reverse_proxy 127.0.0.1:4173
+}
