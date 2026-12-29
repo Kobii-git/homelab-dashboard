@@ -907,6 +907,74 @@ describe("api routes", () => {
     }
   });
 
+  it("lets the Docker host issue a first-run code without an environment override", async () => {
+    await prisma.adminAccount.deleteMany();
+    const databaseEnv = {
+      ...env,
+      nodeEnv: "production",
+      adminPassword: null,
+      appOrigin: "http://127.0.0.1:4173"
+    };
+    const setupApp = await createApp({ prisma, env: databaseEnv, monitor: false, logger: false });
+    const issueCode = () => execFileAsync(process.execPath, ["--import", "tsx", "src/server/setup-code.ts"], {
+      env: {
+        ...process.env,
+        NODE_ENV: "production",
+        DATABASE_URL: databaseEnv.databaseUrl,
+        COOKIE_SECRET: databaseEnv.cookieSecret,
+        ADMIN_PASSWORD: "",
+        SETUP_CODE: "",
+        APP_ORIGIN: databaseEnv.appOrigin,
+        PORT: "4173",
+        DIRECT_HTTP_LAN: "true",
+        DASHBOARD_BIND_IP: "127.0.0.1",
+        TRUST_PROXY_CIDRS: ""
+      }
+    });
+    const headers = { host: "127.0.0.1:4173", origin: databaseEnv.appOrigin };
+    const submit = (username: string, setupCode?: string, origin = headers.origin) => setupApp.inject({
+      method: "POST",
+      url: "/api/setup",
+      headers: { ...headers, origin },
+      payload: { username, password: "first-run-test-password", setupCode, seedDemo: false }
+    });
+
+    try {
+      const status = await setupApp.inject({ method: "GET", url: "/api/setup/status", headers });
+      expect(status.json()).toMatchObject({ needsAccount: true, needsSetupCode: true });
+      expect((await submit("admin")).statusCode).toBe(403);
+
+      const oldCode = (await issueCode()).stdout.trim();
+      const code = (await issueCode()).stdout.trim();
+      expect(code).toMatch(/^[A-Z2-9]{12}$/);
+      expect((await submit("admin", oldCode)).statusCode).toBe(403);
+      expect((await submit("admin", code, "https://other.test")).statusCode).toBe(403);
+
+      const names = ["first-admin", "second-admin"];
+      const results = await Promise.all(names.map((name) => submit(name, code)));
+      const winner = results.findIndex((response) => response.statusCode === 200);
+      expect(winner).toBeGreaterThanOrEqual(0);
+      expect([401, 403]).toContain(results[1 - winner].statusCode);
+      expect((await prisma.adminAccount.findUniqueOrThrow({ where: { id: "admin" } })).username).toBe(names[winner]);
+      expect(await prisma.systemConfig.findUnique({ where: { key: "setup_bootstrap_hash" } })).toBeNull();
+      expect((await submit("admin", code)).statusCode).toBe(401);
+      await expect(issueCode()).rejects.toMatchObject({ code: 1, stdout: "", stderr: "An administrator is already configured.\n" });
+
+      const login = await setupApp.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        headers,
+        payload: { username: names[winner], password: "first-run-test-password" }
+      });
+      expect(login.statusCode).toBe(200);
+      expect(login.cookies.some((entry) => entry.name === SESSION_COOKIE)).toBe(true);
+    } finally {
+      await setupApp.close();
+      await prisma.adminAccount.deleteMany();
+      configureOutboundPolicy(env);
+    }
+  });
+
   it("uses unique expiring sessions and actively invalidates copied cookies", async () => {
     await prisma.adminAccount.deleteMany();
     const databaseEnv = { ...env, adminPassword: null };

@@ -22,6 +22,7 @@
 | Local image build | `docker build -t <local-tag> .` | `Dockerfile` | VERIFIED | Mutates local Docker cache/image state; the task-created image was removed after its smoke test. |
 | Local image build/run | `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build` | Compose | DECLARED | Mutates local Docker state and starts a service; not part of the npm local gate. |
 | Docker first-run installer | `./scripts/install-docker.sh` (`--configure-only`, `--lan-http`, `--https-proxy`) | `scripts/install-docker.sh` | DECLARED | Writes private `.env`; default mode builds and starts a local image. Fresh examples select private HTTP. |
+| Issue a first-run code | `docker compose exec dashboard node dist/server/setup-code.js` | `src/server/setup-code.ts` | DECLARED | Prints a fresh one-time code before the admin account exists. Run in a private terminal on the Docker host. |
 | Published deployment | `docker compose pull` / `docker compose up -d` | operator docs | DECLARED | External/production mutation; restricted without explicit instruction. |
 | Backup/restore | runbook commands in `docs/BACKUP_AND_RESTORE.md` | operator runbook | DECLARED | Stop/start, copy, and restore real state; never run as routine validation. |
 | Formatting | none | repository | MISSING | Do not mass-format or claim formatting enforcement. |

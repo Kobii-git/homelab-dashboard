@@ -61,12 +61,18 @@ const disabledHomeSettings = {
 };
 
 test("setup uses labeled, keyboard-focusable account controls", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.route("**/api/auth/me", (route) => route.fulfill({ json: { authenticated: false } }));
   await page.route("**/api/setup/status", (route) => route.fulfill({
     json: { firstRun: true, needsAccount: true, needsSetupCode: true }
   }));
   await page.goto("/");
-  await expect(page.getByLabel("One-time setup code")).toBeVisible();
+  const setupCode = page.getByLabel("One-time setup code", { exact: true });
+  await expect(setupCode).toBeVisible();
+  await expect(setupCode).toHaveAccessibleDescription(
+    "On the Docker host, run docker compose exec dashboard node dist/server/setup-code.js. In local development, check the server logs."
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const demo = page.getByRole("checkbox", { name: /Load demo data/ });
   await demo.focus();
   await page.keyboard.press("Space");

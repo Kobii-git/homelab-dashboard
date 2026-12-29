@@ -64,12 +64,16 @@ existing data volume and administrator.
 
 ## First run and checks
 
-1. Open the exact origin in `APP_ORIGIN`. Read `SETUP_CODE` locally from your private `.env` and
-   enter it in the setup form to create the administrator. If you deliberately supplied
+1. From the Compose directory on the VM, generate a one-time setup code once the dashboard is healthy.
+
+   ```sh
+   docker compose exec dashboard node dist/server/setup-code.js
+   ```
+
+2. Open the configured dashboard URL. Enter the code and choose your username and password. The
+   dashboard creates the account, uses up the code, and signs you in. If you restart the dashboard
+   before finishing, run the command again for a fresh code. For deployments that explicitly set
    `ADMIN_PASSWORD`, sign in as `admin`.
-2. After creating the administrator, set `SETUP_CODE=` in `.env`. Apply the change with
-   `docker compose up -d --force-recreate --wait` for a prebuilt image, or rerun the installer in
-   the same mode for a local build.
 3. Run `docker compose ps` and check that the dashboard is healthy. Visit `/api/health` at the same
    origin to check liveness, or `/api/version` to check the package version. For integration and
    security readiness, open **Settings → Integrations & system → Account & runtime → Runtime Health**.
@@ -78,9 +82,7 @@ existing data volume and administrator.
    See [service health checks](INTEGRATIONS.md#service-health-checks).
 
 If setup fails, check `docker compose logs --tail=100 dashboard` and confirm that the configured
-origin, bind mode, and proxy agree. Keep `.env`, setup codes, and unredacted logs private. If a fresh
-instance has a cookie secret but no setup code, generate a new 12-character code from `A–Z` and
-`2–9` or configure an administrator password using your deployment secret store.
+origin, bind mode, and proxy agree. Keep `.env`, setup codes, and unredacted logs private.
 
 ## Update and recover
 
