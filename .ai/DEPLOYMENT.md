@@ -33,9 +33,10 @@ environment files, reports, backups, logs, and private tooling context from the 
 startup requirements. `docker-compose.yml` owns the deployed environment mapping and hardening.
 `docs/SECURE_DEPLOYMENT.md` owns the operator launch checklist, reverse-proxy requirements, private
 CA guidance, and image-trust procedure.
-`scripts/install-docker.sh` configures a local source build, generating missing first-boot secrets
-without replacing existing nonempty secrets. On Linux, it defaults the private bind IP to the
-host's routed IPv4 address, preserving an existing valid operator setting; detection failure
+`scripts/install-docker.sh` configures a local source build and generates a missing cookie secret.
+First-run account creation uses the browser and a code issued from the Docker host. On Linux, the
+installer defaults the private bind IP to the host's routed IPv4 address, preserving an existing
+valid operator setting; detection failure
 falls back to a prompt. `--https-proxy` switches
 to an HTTPS origin and trusted proxy CIDR. The Compose build override
 retains the production hardening.

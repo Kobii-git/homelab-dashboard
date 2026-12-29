@@ -85,7 +85,7 @@ Enabling weather shares the configured coordinates/timezone with Open-Meteo; ena
 | `DIRECT_HTTP_LAN` | No | Explicit private HTTP mode; installer sets `true` until an HTTPS proxy is configured |
 | `DASHBOARD_BIND_IP` | Compose/private HTTP | Exact private host IP to bind; default `127.0.0.1` for HTTPS proxy mode |
 | `COOKIE_SECRET` | Production | At least 32 random characters; never stored in Git |
-| `SETUP_CODE` | First production boot | 12 characters from `A–Z` or `2–9` when `ADMIN_PASSWORD` is absent |
+| `SETUP_CODE` | No | Legacy first-run override of 12 characters from `A–Z` or `2–9`. See [browser account setup](INSTALL.md#first-run-and-checks). |
 | `ADMIN_PASSWORD` | No | Skip web account creation and use this password instead; minimum 12 characters in production |
 | `SESSION_MAX_AGE_HOURS` | No | Session lifetime, bounded to 1–720 hours; default `168` |
 | `PUBLIC_STATUS_MODE` | No | `disabled`, `aggregate`, or `services`; default `disabled` |

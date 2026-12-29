@@ -141,28 +141,11 @@ if [[ $mode == https && $(get_setting APP_ORIGIN) != https://* ]]; then
 fi
 
 cookie_secret=$(get_setting COOKIE_SECRET)
-generated_cookie_secret=false
 if [[ -z $cookie_secret ]]; then
   set_setting COOKIE_SECRET "$(openssl rand -hex 32)"
-  generated_cookie_secret=true
 elif [[ ${#cookie_secret} -lt 32 ]]; then
   echo "COOKIE_SECRET in .env must be at least 32 characters." >&2
   exit 1
-fi
-
-if [[ -z $(get_setting ADMIN_PASSWORD) ]]; then
-  setup_code=$(get_setting SETUP_CODE)
-  if [[ -z $setup_code && $generated_cookie_secret == true ]]; then
-    while [[ ${#setup_code} -lt 12 ]]; do
-      setup_code=$(openssl rand -base64 48 | tr -dc 'A-Z2-9' | cut -c1-12)
-    done
-    set_setting SETUP_CODE "$setup_code"
-  elif [[ -n $setup_code && ! $setup_code =~ ^[A-Z2-9]{12}$ ]]; then
-    echo "SETUP_CODE in .env must contain exactly 12 characters from A-Z and 2-9." >&2
-    exit 1
-  elif [[ -z $setup_code ]]; then
-    echo "SETUP_CODE is empty. For first boot, set a 12-character A-Z/2-9 code in .env; after account setup, leave it empty."
-  fi
 fi
 
 echo "Checking Docker Compose configuration..."
@@ -180,6 +163,7 @@ if [[ $mode == lan ]]; then
 else
   echo "Open $(get_setting APP_ORIGIN) through your HTTPS reverse proxy."
 fi
-if [[ -z $(get_setting ADMIN_PASSWORD) && -n $(get_setting SETUP_CODE) ]]; then
-  echo "For first-time account setup, read SETUP_CODE from the private .env file. Remove it after setup."
+if [[ -z $(get_setting ADMIN_PASSWORD) ]]; then
+  echo "To create the first administrator in your browser, run this command for a one-time code:"
+  echo "  docker compose exec dashboard node dist/server/setup-code.js"
 fi

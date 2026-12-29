@@ -40,9 +40,10 @@ cd homelab-dashboard
 ```
 
 Provide the exact HTTPS origin and the proxy source CIDR as seen by the container. After the installer
-reports the service healthy, open the configured URL and create the administrator using the bootstrap
-code from your private `.env`. Follow the [first-run steps](docs/INSTALL.md#first-run-and-checks) to
-clear the code and add your first service.
+reports the service healthy, run `docker compose exec dashboard node dist/server/setup-code.js` on
+the Docker host. Open the configured URL and enter the code with your chosen username and password.
+Follow the [first-run steps](docs/INSTALL.md#first-run-and-checks) to verify the dashboard and add
+your first service.
 
 The [installation guide](docs/INSTALL.md) also covers pulling a signed AMD64 or ARM64 image from
 GHCR, initial setup over private LAN HTTP, updates, and recovery. Use the

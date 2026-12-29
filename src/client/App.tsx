@@ -205,7 +205,7 @@ function SetupScreen({
               Create the admin account for this dashboard.
               {needsSetupCode ? (
                 <span id="setup-code-help">
-                  {" "}For Docker, use <code>SETUP_CODE</code> from your private <code>.env</code> file.
+                  {" "}On the Docker host, run <code>docker compose exec dashboard node dist/server/setup-code.js</code>.
                   In local development, check the server logs.
                 </span>
               ) : null}

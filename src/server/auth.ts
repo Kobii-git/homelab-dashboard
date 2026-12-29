@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
 import type { AppEnv } from "./env.js";
 
@@ -297,28 +297,24 @@ function generateSetupCode(): string {
 
 export async function initializeSetupCode(
   prisma: PrismaClient,
-  env: AppEnv,
-  requestedCode?: string
+  env: Pick<AppEnv, "adminPassword" | "cookieSecret">,
+  code: string | null = generateSetupCode()
 ): Promise<string | null> {
-  const account = env.adminPassword
-    ? null
-    : await prisma.adminAccount.findUnique({ where: { id: "admin" }, select: { id: true } });
-  if (env.adminPassword || account) {
-    await prisma.systemConfig.deleteMany({ where: { key: SETUP_CODE_KEY } });
-    return null;
-  }
+  return prisma.$transaction(async (tx) => {
+    if (code === null || env.adminPassword || await tx.adminAccount.findUnique({ where: { id: "admin" }, select: { id: true } })) {
+      await clearSetupCode(tx);
+      return null;
+    }
 
-  if (env.nodeEnv === "production" && !requestedCode) {
-    throw new Error("SETUP_CODE is required on the first production boot when ADMIN_PASSWORD is not set");
-  }
-  const code = requestedCode ?? generateSetupCode();
-  if (!/^[A-Z2-9]{12}$/.test(code)) throw new Error("The configured setup code must be 12 base32 characters");
-  await prisma.systemConfig.upsert({
-    where: { key: SETUP_CODE_KEY },
-    create: { key: SETUP_CODE_KEY, value: setupCodeHmac(code, env.cookieSecret) },
-    update: { value: setupCodeHmac(code, env.cookieSecret) }
+    if (!/^[A-Z2-9]{12}$/.test(code)) throw new Error("The configured setup code must be 12 base32 characters");
+    const value = setupCodeHmac(code, env.cookieSecret);
+    await tx.systemConfig.upsert({
+      where: { key: SETUP_CODE_KEY },
+      create: { key: SETUP_CODE_KEY, value },
+      update: { value }
+    });
+    return code;
   });
-  return code;
 }
 
 export async function verifySetupCode(code: string, env: AppEnv, prisma: PrismaClient): Promise<boolean> {
@@ -326,6 +322,13 @@ export async function verifySetupCode(code: string, env: AppEnv, prisma: PrismaC
   return Boolean(stored && safeEqual(stored.value, setupCodeHmac(code, env.cookieSecret)));
 }
 
-export async function clearSetupCode(prisma: PrismaClient): Promise<void> {
+export async function consumeSetupCode(code: string, env: AppEnv, prisma: Prisma.TransactionClient): Promise<boolean> {
+  const { count } = await prisma.systemConfig.deleteMany({
+    where: { key: SETUP_CODE_KEY, value: setupCodeHmac(code, env.cookieSecret) }
+  });
+  return count === 1;
+}
+
+export async function clearSetupCode(prisma: Prisma.TransactionClient): Promise<void> {
   await prisma.systemConfig.deleteMany({ where: { key: SETUP_CODE_KEY } });
 }

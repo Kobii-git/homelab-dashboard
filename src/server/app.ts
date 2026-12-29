@@ -17,6 +17,7 @@ import Fastify, {
 import { z, ZodError } from "zod";
 import {
   clearSetupCode,
+  consumeSetupCode,
   createAuthToken,
   createReauthToken,
   hashPassword,
@@ -306,7 +307,7 @@ async function adminAccountExists(env: AppEnv, prisma: PrismaClient): Promise<bo
   return Boolean(account);
 }
 
-async function setSetupDismissed(prisma: PrismaClient): Promise<void> {
+async function setSetupDismissed(prisma: Prisma.TransactionClient): Promise<void> {
   await prisma.systemConfig.upsert({
     where: { key: "setup_dismissed" },
     update: { value: "true" },
@@ -741,7 +742,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   await adoptExistingApiWidgetBindings(prisma);
   await prisma.systemConfig.deleteMany({ where: { key: "vault_key" } });
   enforceDatabasePermissions(env.databaseUrl);
-  const setupCode = await initializeSetupCode(prisma, env, options.setupCode ?? env.setupCode ?? undefined);
+  // Production waits for the operator command unless an explicit setup code is configured.
+  const requestedSetupCode = options.setupCode ?? env.setupCode ?? (env.nodeEnv === "production" ? null : undefined);
+  const setupCode = await initializeSetupCode(prisma, env, requestedSetupCode);
   if (setupCode) {
     const message = `Homelab Dashboard one-time setup code: ${setupCode}`;
     if (env.nodeEnv !== "production") {
@@ -1041,23 +1044,25 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       if (!body.setupCode || !(await verifySetupCode(body.setupCode, env, prisma))) {
         return reply.code(403).send({ error: "Invalid setup code" });
       }
-    }
+      if (!body.password) {
+        return reply.code(400).send({ error: "Password is required for first-run setup" });
+      }
 
-    if (!hasAccount && !body.password && !env.adminPassword) {
-      return reply.code(400).send({ error: "Password is required for first-run setup" });
-    }
-
-    if (!hasAccount && body.password && !env.adminPassword) {
+      const setupCode = body.setupCode;
       const hash = await hashPassword(body.password);
-      await prisma.adminAccount.upsert({
-        where: { id: "admin" },
-        create: { id: "admin", username: body.username ?? "admin", passwordHash: hash },
-        update: { username: body.username ?? "admin", passwordHash: hash }
+      const created = await prisma.$transaction(async (tx) => {
+        if (!(await consumeSetupCode(setupCode, env, tx))) return false;
+        await tx.adminAccount.create({
+          data: { id: "admin", username: body.username ?? "admin", passwordHash: hash }
+        });
+        await setSetupDismissed(tx);
+        return true;
       });
+      if (!created) return reply.code(403).send({ error: "Invalid setup code" });
+    } else {
+      await setSetupDismissed(prisma);
+      await clearSetupCode(prisma);
     }
-
-    await setSetupDismissed(prisma);
-    await clearSetupCode(prisma);
 
     if (body.seedDemo) {
       await seedDemo(prisma);
